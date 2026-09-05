@@ -22,6 +22,7 @@
 | ------ | ------ | ------ |
 | **系統設定** | `setup-fonts.sh` | 字體 + Chromium scale 修復 |
 | **輸入法** | `setup-input.sh` | fcitx5-rime + 快速倉頡 |
+| **輸入法** | `setup-fcitx5-theme.sh` | （已廢棄）已併入 OmaSwiss 插件 — 執行只會印出指引並退出 |
 | **鍵盤** | `setup-macos-input.sh` | 鍵盤/觸控板 macOS 行為 |
 | **快捷鍵** | `setup-keybindings.sh` | 剪貼簿管理員快捷鍵 |
 | **容器工具** | `setup-distrobox.sh` | Distrobox + DistroShelf + `de` alias |

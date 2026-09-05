@@ -40,6 +40,7 @@ All scripts follow this pattern:
 | `install-wizard.sh` | Interactive TUI installer (lazy-pack style): device prompt, checkbox menu, submenus | runs selected setup scripts' `-i` |
 | `setup-fonts.sh` | Install choice of CJK fonts, no system-font change | `~/.local/share/fonts/`; `--fonts misans,opposans` |
 | `setup-input.sh` | fcitx5-rime + selectable schema set | `~/.local/share/fcitx5/rime/*`, `~/.config/fcitx5/{config,profile}`; `--schemas scj6,quick5,…` |
+| `setup-fcitx5-theme.sh` | DEPRECATED (absorbed into the OmaSwiss plugin, 2026-09-06) — runs nothing, prints a pointer and exits 1. The live implementation is OmaSwiss's `fcitx5-theme.sh`; removal of an installed integration (standalone or plugin): `sh ~/.config/omarchy/plugins/glasschan.oma-swiss/fcitx5-theme.sh unapply` | none (its former artifacts `~/.local/bin/omarchy-theme-set-fcitx5`, hook, classicui.conf, theme dir, looknfeel.lua marker block are now owned by the plugin's script) |
 | `setup-keyboard.sh` | Keyboard repeat/caps/numlock | `~/.config/hypr/input.lua` (marker block) |
 | `setup-macos-touchpad.sh` | Laptop touchpad macOS style | `~/.config/hypr/input.lua` (marker block) |
 | `setup-distrobox.sh` | Distrobox + DistroShelf container tools | `~/.bashrc`, `~/.config/distrobox/distrobox.ini` |

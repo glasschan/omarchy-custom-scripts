@@ -164,6 +164,10 @@ main() {
 		setup-input.sh)
 			test_script "setup-input.sh" "$HOME/.local/share/fcitx5/rime/scj6.custom.yaml"
 			;;
+		setup-fcitx5-theme.sh)
+			# 已廢棄：已併入 OmaSwiss 插件，本 repo 不再擁有任何產物
+			echo "skip: setup-fcitx5-theme.sh is deprecated (absorbed into OmaSwiss)" >&2
+			;;
 		fix-spotify-scale.sh)
 			test_script "fix-spotify-scale.sh" "$HOME/.config/spotify-flags.conf"
 			;;
