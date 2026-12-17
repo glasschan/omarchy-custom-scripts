@@ -4,6 +4,11 @@
 # Idempotency test artifacts
 *.bak.idempotency_test
 
+# Rust build output
+/target/
+/dist/
+
 # Agent scratch dirs
 .opencode/
 .codegraph/
+.mimosa/
