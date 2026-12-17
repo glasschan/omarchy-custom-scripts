@@ -38,7 +38,7 @@ All scripts follow this pattern:
 | Script | Purpose | Key Files Modified |
 | -------- | --------- | ------------------- |
 | `install-wizard.sh` | Interactive TUI installer (lazy-pack style): device prompt, checkbox menu, submenus | runs selected setup scripts' `-i` |
-| `setup-fonts.sh` | Install choice of CJK fonts, no system-font change | `~/.local/share/fonts/`; `--fonts misans,opposans` |
+| `setup-fonts.sh` | Install choice of CJK fonts; optional `--gui-font` sets GTK + fontconfig generic sans-serif / CJK fallback | `~/.local/share/fonts/`; `~/.config/fontconfig/fonts.conf` marker block; `--fonts misans,opposans`, `--gui-font opposans|misans` |
 | `setup-input.sh` | fcitx5-rime + selectable schema set | `~/.local/share/fcitx5/rime/*`, `~/.config/fcitx5/{config,profile}`; `--schemas scj6,quick5,…` |
 | `setup-fcitx5-theme.sh` | DEPRECATED (absorbed into the OmaSwiss plugin, 2026-09-06) — runs nothing, prints a pointer and exits 1. The live implementation is OmaSwiss's `fcitx5-theme.sh`; removal of an installed integration (standalone or plugin): `sh ~/.config/omarchy/plugins/glasschan.oma-swiss/fcitx5-theme.sh unapply` | none (its former artifacts `~/.local/bin/omarchy-theme-set-fcitx5`, hook, classicui.conf, theme dir, looknfeel.lua marker block are now owned by the plugin's script) |
 | `setup-keyboard.sh` | Keyboard repeat/caps/numlock | `~/.config/hypr/input.lua` (marker block) |
@@ -167,6 +167,7 @@ There is no formal test suite. Test by:
 - Lua API: `hl.config({...})` for variables, `o.bind("KEYS", "desc", "cmd")` for bindings, `hl.unbind`, `o.window(class, rules)` for window rules, `hl.env`, `hl.curve`/`hl.animation` for animations
 - Our scripts append `-- BEGIN/END ... (setup-X.sh)` marker blocks; `-u`/force-rewrite strips exactly that block (`strip_block_range`) — multiple blocks may coexist in one file, never truncate from BEGIN to EOF
 - When updating a block's content, always strip the whole block and re-append it — never sed-patch values inside an existing block (substring replaces hit the wrong node: the fonts.conf `sans-serif` `<string>` got overwritten by a family-name sed)
+- fontconfig rules must not use `qual="any"` on a generic family name (`sans-serif` / `monospace`): `48-guessfamily`/`49-sansserif` append generics to explicit family queries, so `qual="any"` + strong prepend hijacks every named family and breaks Rune/Strata CJK fallback (tofu). `setup-fonts.sh` matches `qual="first"` `sans`/`sans-serif` plus a Han-fallback charset (`0x4eca`) rule instead
 - Validate after any Lua change: `hyprctl reload && hyprctl configerrors` (empty output = clean); check bindings with `omarchy menu keybindings --print`
 - Never edit `/usr/share/omarchy/` or `~/.local/share/omarchy/` (Omarchy defaults; reading is fine)
 

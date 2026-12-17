@@ -3,7 +3,7 @@
 # setup-fonts.sh
 # 設定字體同 Chromium scale factor
 # - 安裝中文字體:MiSans / OPPO Sans (repo fonts/ 內建,免下載)
-# - 可選:設定預設中文 GUI 字體 (GTK + Electron fontconfig)
+# - 可選:設定預設中文 GUI 字體 (GTK + generic sans-serif / 中文 fallback)
 # Category: 系統設定
 # Description: 安裝字體 + Chromium 縮放修復 + 預設中文 GUI 字體
 # Device: both
@@ -197,11 +197,20 @@ remove_fontconfig_block() {
     fi
 }
 
-# 寫入 fontconfig sans-serif 覆蓋 (prepend_first 蓋過 Omarchy assign)
+# 寫入 fontconfig GUI 字體設定
+# 一定要只 match generic sans-serif 請求本身, 唔可以 qual="any":
+# 48-guessfamily/49-sansserif 會幫指定 family 查詢加 sans-serif,
+# qual="any" 會搶走所有 family 查詢, 令 Rune/fontique 載入 CJK fallback 失敗 (Strata 豆腐字)。
+# 50-omarchy.conf 會先將 generic sans-serif assign 做 Liberation Sans (qual="first"),
+# 所以 50-user.conf 入面我哋見到嘅第一個 family 係 Liberation Sans; stock fontconfig 就係
+# sans-serif。只 match 第一個 family, 唔會影響 Noto Sans CJK / JetBrainsMono 等指定查詢。
+# 另加一條只針對 Han fallback 查詢 (fontique 用 sample 今 = 0x4eca) 嘅 rule,
+# 指定字體冇中文字時 (例如 Strata 用 JetBrains Mono) fallback 去 GUI 中文字體。
 # 每次成個 marker 區塊刪除再重插 — 唔可以 sed 逐字串替換,
 # 否則區塊內嘅 <string>sans-serif</string> (test target) 都會被換走,規則會壞
 setup_fontconfig_sans() {
     local family="$1"
+    local block tmp
 
     mkdir -p "$(dirname "$FONTCONF")"
 
@@ -218,8 +227,29 @@ EOF
 
     remove_fontconfig_block
 
-    sed -i "s|</fontconfig>|$FC_MARKER_BEGIN\n  <match target=\"pattern\">\n    <test name=\"family\" qual=\"any\">\n      <string>sans-serif</string>\n    </test>\n    <edit name=\"family\" mode=\"prepend_first\" binding=\"strong\">\n      <string>$family</string>\n    </edit>\n  </match>\n$FC_MARKER_END\n</fontconfig>|" "$FONTCONF"
-    info "fontconfig: sans-serif → $family (覆蓋 Omarchy assign)"
+    block="  $FC_MARKER_BEGIN
+  <match target=\"pattern\">
+    <test name=\"family\" qual=\"first\"><string>Liberation Sans</string></test>
+    <edit name=\"family\" mode=\"prepend_first\" binding=\"strong\"><string>$family</string></edit>
+  </match>
+  <match target=\"pattern\">
+    <test name=\"family\" qual=\"first\"><string>sans-serif</string></test>
+    <edit name=\"family\" mode=\"prepend_first\" binding=\"strong\"><string>$family</string></edit>
+  </match>
+  <match target=\"pattern\">
+    <test name=\"charset\" qual=\"any\"><charset><int>0x4eca</int></charset></test>
+    <edit name=\"family\" mode=\"prepend\" binding=\"strong\"><string>$family</string></edit>
+  </match>
+  $FC_MARKER_END"
+
+    tmp=$(mktemp)
+    awk -v block="$block" '
+        index($0, "</fontconfig>") { print block }
+        { print }
+    ' "$FONTCONF" > "$tmp"
+    cat "$tmp" > "$FONTCONF"
+    rm -f "$tmp"
+    info "fontconfig: generic sans-serif + 中文 fallback → $family (唔搶指定 family)"
 }
 
 # 設定預設中文 GUI 字體: GTK gsettings + Electron fontconfig
@@ -239,11 +269,11 @@ setup_gui_font() {
     gsettings set org.gnome.desktop.interface document-font-name "$family 9"
     gsettings set org.gnome.desktop.wm.preferences titlebar-font "$family Bold 9"
 
-    # Electron/Chromium 唔睇 gsettings → fontconfig sans-serif
+    # Electron/Chromium 唔睇 gsettings → fontconfig generic sans-serif + 中文 fallback
     setup_fontconfig_sans "$family"
 
-    info "GUI 字體已設定: $family 9 / Bold 9 (+ fontconfig)"
-    info "monospace 保持不變（終端機字體唔郁）"
+    info "GUI 字體已設定: $family 9 / Bold 9 (+ fontconfig generic sans-serif / 中文 fallback)"
+    info "指定 family 查詢唔受影響（monospace / 介面字體保持不變）"
 }
 
 # 還原 GTK 字體 + fontconfig sans 設定
@@ -257,7 +287,7 @@ reset_fonts() {
     if [[ -f "$FONTCONF" ]] && grep -qF -- "$FC_MARKER_BEGIN" "$FONTCONF"; then
         create_backup "$FONTCONF"
         remove_fontconfig_block
-        info "已移除 fontconfig sans-serif 設定"
+        info "已移除 fontconfig GUI 字體設定"
     fi
 }
 
@@ -319,9 +349,9 @@ show_status() {
     echo -e "  目前 GTK 字體: $current_font"
 
     if [[ -f "$FONTCONF" ]] && grep -qF -- "$FC_MARKER_BEGIN" "$FONTCONF"; then
-        echo -e "  ${GREEN}✓${NC} fontconfig sans-serif 設定已套用"
+        echo -e "  ${GREEN}✓${NC} fontconfig GUI sans-serif / 中文 fallback 設定已套用"
     else
-        echo -e "  ${YELLOW}!${NC} fontconfig sans-serif 未設定"
+        echo -e "  ${YELLOW}!${NC} fontconfig GUI sans-serif / 中文 fallback 未設定"
     fi
 
     echo ""

@@ -80,6 +80,7 @@
 - **MiSans**（預設）：小米出品,現代幾何感,支援繁中/簡中
 - **OPPO Sans**：OPPO 出品,閱讀舒適
 - `--fonts` 可只裝指定款式,例如:`./setup-fonts.sh --fonts misans`
+- `--gui-font opposans|misans` 設定 GTK 預設字體，並寫入 fontconfig generic `sans-serif` + 中文 fallback 規則（唔會搶指定 family，Strata/Rune 等 app 可正常 fallback 去中文字體）
 - 安裝字體後不會改動系統 GTK 預設字體（Omarchy 以自訂字體作系統預設）
 - **Chromium scale**：設定為 1,避免 HiDPI 下 Chromium 再縮放造成 UI 過大
 

@@ -22,6 +22,7 @@ Root owns: `install-wizard.sh` (interactive checkbox installer for Chinese users
 - Package install chain: `paru` → `yay` → `sudo pacman` (via `install_package`)
 - Hyprland v4 Lua configs (`input.lua`, `bindings.lua`) are modified by appending `-- BEGIN/END ... (setup-X.sh)` marker blocks — never rewrite the Omarchy template; `-u` deletes only that marker block (multiple blocks may coexist in the same file, so strip must target the exact block, not truncate to EOF)
 - Never edit `/usr/share/omarchy/` or `~/.local/share/omarchy/` (Omarchy defaults); user configs live in `~/.config/...`; uninstall reverts only what the script changed
+- fontconfig rules must not use `qual="any"` on generic family names (`sans-serif`, `monospace`) — fontconfig appends generics to explicit family queries, so it hijacks named families and breaks Rune/Strata CJK fallback; match generic requests with `qual="first"` (and scope CJK fallback by charset)
 - No interactive prompts during install except optional-feature confirmations
 
 ## Work Guidance
