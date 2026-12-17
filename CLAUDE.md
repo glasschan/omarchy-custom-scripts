@@ -111,6 +111,13 @@ restarts it afterwards.
   `~/.local/state/omarchy/current/theme/colors.toml` and the font
   `omarchy font current` reports. egui does not repaint on its own, so
   the palette is applied on every frame rather than only when it changes.
+- egui takes the first face in a family that has the glyph, and its built-in
+  faces come first in the default list, so the window replaces the whole font
+  family list instead of appending to it. Appending leaves every Latin letter
+  in the built-in font and the desktop font is never used.
+- A font family that is not installed is skipped rather than substituted:
+  `fc-list` says what exists, while `fc-match` always answers and its answer
+  for a missing family is some other font.
 - The app id is `omarchy-custom-settings`; the `window-float` module writes
   the Hyprland rule that makes the window float. A window rule that sets a
   size is in physical pixels, so the rule leaves the size to the application.

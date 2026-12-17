@@ -57,18 +57,43 @@ fn desktop_font() -> Option<PathBuf> {
 }
 
 /// Ask fontconfig which file provides a family.
+///
+/// fc-match is not enough: it always answers, and when the family is not
+/// installed it answers with whatever fontconfig thinks is close enough.
+/// That would put the wrong face in the window without a word. fc-list is
+/// the list of what is really there, so a family that is not in it is
+/// treated as missing and the next candidate is used instead.
 fn resolve_font_file(family: &str) -> Option<PathBuf> {
-    let output = cmd::capture("fc-match", &["--format=%{file}", family])?;
-    let file = output.lines().next()?.trim();
-    if file.is_empty() {
+    let wanted = normalize(family);
+    if wanted.is_empty() {
         return None;
     }
-    let path = PathBuf::from(file);
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
+
+    let listing = cmd::capture("fc-list", &["--format=%{family}\t%{file}"])?;
+    for line in listing.lines() {
+        let Some((families, file)) = line.split_once('\t') else {
+            continue;
+        };
+        if !families.split(',').any(|name| normalize(name) == wanted) {
+            continue;
+        }
+        let path = PathBuf::from(file.trim());
+        if path.is_file() {
+            return Some(path);
+        }
     }
+
+    None
+}
+
+/// Compare font names without the spaces and the dashes, because the same
+/// face is written both ways: "JetBrainsMono Nerd Font" and "JetBrains Mono
+/// Nerd Font" are the same family.
+fn normalize(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .flat_map(|c| c.to_lowercase())
+        .collect()
 }
 
 /// Every font file worth loading, in priority order.
