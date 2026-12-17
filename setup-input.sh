@@ -296,6 +296,14 @@ setup_fcitx5_profile() {
     fi
 
     info "設定 fcitx5 profile（移除 keyboard-us）..."
+    # fcitx5 退出時會用記憶體入面嘅舊 profile 蓋返磁碟；先停咗佢再寫，
+    # 跟住 install() 會 restart/redeploy（否則新檔案會即刻被舊 process 蓋走）。
+    if systemctl --user is-active --quiet omarchy-fcitx5.service 2>/dev/null; then
+        systemctl --user stop omarchy-fcitx5.service
+    elif pgrep -x fcitx5 >/dev/null 2>&1; then
+        killall fcitx5 2>/dev/null || true
+        sleep 1
+    fi
     mkdir -p "$(dirname "$FCITX5_PROFILE")"
     snapshot_original "$STATE_DIR" "$FCITX5_PROFILE" profile
 
@@ -349,15 +357,6 @@ setup_fcitx5_profile() {
     } > "$FCITX5_PROFILE"
 
     detail "已移除 keyboard-us；英文照樣經 rime 嘅 ascii_mode 打（右 Shift 切换）"
-
-    # 叫 fcitx5 即刻重讀 profile（實測 fcitx5-remote -r 有效；dbus 只作後備）
-    if command -v fcitx5-remote >/dev/null 2>&1 && fcitx5-remote -r 2>/dev/null; then
-        detail "fcitx5 已重讀設定"
-    elif command -v dbus-send >/dev/null 2>&1; then
-        dbus-send --session --dest=org.fcitx.Fcitx5 --type=method_call \
-            /controller org.fcitx.Fcitx.Controller1.SetConfig \
-            string:fcitx://config/global >/dev/null 2>&1 || true
-    fi
 }
 
 
