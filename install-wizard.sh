@@ -271,6 +271,7 @@ install_selected() {
         esac
         echo ""
         info "執行 $script $args ..."
+        # shellcheck disable=SC2086  # $args 刻意分詞成多個 CLI 參數
         bash "$SCRIPT_DIR/$script" $args || { warn "$script 安裝失敗,繼續"; fail=1; }
     done
     echo ""

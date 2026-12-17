@@ -77,59 +77,52 @@ script_applies_here() {
     [[ "$dev" == "both" || "$dev" == "$(current_device)" ]]
 }
 
-# Discover all setup scripts (exclude setup-all.sh itself)
+# Discover all setup/fix scripts with metadata, skipping Hidden: yes
 discover_scripts() {
-    local scripts=()
-    for script in "$SCRIPT_DIR"/setup-*.sh; do
-        local script_base=$(basename "$script")
+    local scripts=() script script_base hidden
+    for script in "$SCRIPT_DIR"/setup-*.sh "$SCRIPT_DIR"/fix-*.sh; do
+        [[ -f "$script" ]] || continue
+        script_base=$(basename "$script")
         [[ "$script_base" == "setup-all.sh" ]] && continue
+        if [[ -z "$(get_script_metadata "$script_base" "Category")" || -z "$(get_script_metadata "$script_base" "Description")" ]]; then
+            continue
+        fi
+        hidden=$(get_script_metadata "$script_base" "Hidden")
+        [[ "$hidden" =~ ^[Yy]es$|^[Tt]rue$|^1$ ]] && continue
         scripts+=("$script_base")
-    done
-    # Add standalone scripts
-    for script in "$SCRIPT_DIR"/fix-spotify-scale.sh; do
-        [[ -f "$script" ]] && scripts+=("$(basename "$script")")
     done
     echo "${scripts[@]}"
 }
 
 # Group scripts by category
 group_scripts_by_category() {
-    local scripts=($(discover_scripts))
-    local categories=()
-
-    # First pass: get all unique categories
+    local scripts=() categories=() sorted=() script category cat
+    read -r -a scripts <<< "$(discover_scripts)"
     for script in "${scripts[@]}"; do
-        local category=$(get_script_category "$script")
-        if ! [[ " ${categories[@]} " =~ " $category " ]]; then
+        category=$(get_script_category "$script")
+        if [[ " ${categories[*]} " != *" $category "* ]]; then
             categories+=("$category")
         fi
     done
-
-    # Sort categories by logical order (most frequently used first)
-    local sorted=()
     for cat in "系統設定" "輸入法" "鍵盤" "快捷鍵" "遊戲相容" "容器工具" "修復工具" "Other"; do
-        if [[ " ${categories[@]} " =~ " $cat " ]]; then
+        if [[ " ${categories[*]} " == *" $cat "* ]]; then
             sorted+=("$cat")
         fi
     done
-    # Add any remaining categories
     for cat in "${categories[@]}"; do
-        if ! [[ " ${sorted[@]} " =~ " $cat " ]]; then
+        if [[ " ${sorted[*]} " != *" $cat "* ]]; then
             sorted+=("$cat")
         fi
     done
-
     echo "${sorted[@]}"
 }
 
 # Get scripts in a category
 get_scripts_in_category() {
-    local category="$1"
-    local scripts=($(discover_scripts))
-    local result=()
-
+    local category="$1" scripts=() result=() script script_cat
+    read -r -a scripts <<< "$(discover_scripts)"
     for script in "${scripts[@]}"; do
-        local script_cat=$(get_script_category "$script")
+        script_cat=$(get_script_category "$script")
         if [[ "$script_cat" == "$category" ]]; then
             result+=("$script")
         fi
