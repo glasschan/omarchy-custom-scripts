@@ -15,6 +15,7 @@
 - 跟 Omarchy 主題配色，主題一換就即刻跟住變
 - 字體跟桌面（`omarchy font current`），中文自動 fallback 去 OPPO Sans
 - 預設中文字體可以揀 MiSans VF、OPPO Sans 4.0，或者自己打 family 名
+- 每個模組都講明會做乜、會改邊啲檔案同設定
 - 以 floating 視窗開啟，唔會推走你其他視窗
 - 設定步驟喺背景 thread 行，介面唔會卡住
 - 右上角可以一次過裝晒所有設定

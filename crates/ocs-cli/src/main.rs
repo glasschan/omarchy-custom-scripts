@@ -336,6 +336,11 @@ pub(crate) fn print_module_list() {
         println!("▼ {category}");
         for module in group {
             println!("  {:<14} {}", module.id, module.description);
+            // What the module changes, so the list is a reference and not
+            // only a list of names.
+            for change in module.changes {
+                println!("                 · {change}");
+            }
         }
         println!();
     }

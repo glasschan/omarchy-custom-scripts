@@ -40,6 +40,11 @@ MiSans and OPPO Sans files), `test-e2e.sh` (the end to end harness),
   file byte-identical (no duplicate lines, no stacking); the uninstall must
   return each file to its exact pre-install state, and a file that did not
   exist before must not exist afterwards.
+- **A module says what it does and what it changes.** `ModuleSpec` carries a
+  description and the list of files, settings and packages the module
+  touches. Somebody who just installed the toolkit has to be able to read
+  that and know what will happen on their machine, so it lives with the
+  module. A module that says nothing is a bug, and the unit tests say so.
 - **The snapshot directory is shared with the bash implementation.**
   `~/.local/state/omarchy-custom-scripts/<module>/` holds the pre-install
   copies (`<name>` for a file, `<name>.absent` for a file that did not

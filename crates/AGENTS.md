@@ -28,6 +28,12 @@ Root owns the workspace definition (`../Cargo.toml`).
   thread and collects the output through the log sink in `ocs_core::log`.
   A function that blocks (a download, a service restart) belongs in the
   worker thread, never in the update loop.
+- **The window is built out of three pieces.** `card` is a titled block of
+  content, `primary_button` is the action that matters, and the navigation
+  row is a module with its state and what it does. They all take their
+  colours from the palette, so a new piece looks like the rest of the
+  window. egui keeps room for the side panels but not for a bottom one, so
+  the height of the actions and the log is worked out in the middle panel.
 - **The window follows the desktop.** `theme.rs` reads the Omarchy palette
   from `~/.local/state/omarchy/current/theme/colors.toml` and applies it to
   the egui visuals; `fonts.rs` loads the desktop's current font first and

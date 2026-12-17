@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use ocs_core::fonts;
 use ocs_core::marker::{strip_block, StripOutcome};
+use ocs_core::modules;
 use ocs_core::snapshot::{restore_original, snapshot_original};
 
 /// A directory that removes itself when the test ends.
@@ -165,6 +166,51 @@ fn restore_without_a_snapshot_does_not_touch_the_file() {
 
     restore_original(&state, &file, "config").unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "untouched\n");
+}
+
+/// Somebody who just installed the toolkit has to be able to read what
+/// a module does and what it will change. A module that says nothing is a
+/// bug, so it is pinned here.
+#[test]
+fn every_module_says_what_it_does_and_what_it_changes() {
+    for module in modules::MODULES {
+        assert!(
+            !module.description.trim().is_empty(),
+            "{} has no description",
+            module.id
+        );
+        assert!(
+            !module.changes.is_empty(),
+            "{} does not say what it changes",
+            module.id
+        );
+        for change in module.changes {
+            assert!(
+                !change.trim().is_empty(),
+                "{} has an empty change entry",
+                module.id
+            );
+        }
+        assert!(
+            !module.title.trim().is_empty(),
+            "{} has no title",
+            module.id
+        );
+        assert!(
+            !module.category.trim().is_empty(),
+            "{} has no category",
+            module.id
+        );
+    }
+}
+
+#[test]
+fn the_module_names_are_unique() {
+    let mut ids: Vec<&str> = modules::MODULES.iter().map(|module| module.id).collect();
+    ids.sort_unstable();
+    let count = ids.len();
+    ids.dedup();
+    assert_eq!(ids.len(), count, "two modules share a name");
 }
 
 #[test]

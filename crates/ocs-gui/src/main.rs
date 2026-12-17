@@ -4,6 +4,12 @@
 //! status in the middle, and the output of the last run at the bottom. The
 //! setup steps run on a worker thread, so the window never freezes while a
 //! package downloads or Rime rebuilds.
+//!
+//! The window is built out of a few pieces that are used everywhere: a card
+//! for a block of content, a filled button for the action that matters, and
+//! a navigation row that shows the state of a module at a glance. They all
+//! take their colours from the desktop palette, so the window looks like
+//! part of Omarchy instead of a foreign tool.
 
 mod fonts;
 mod theme;
@@ -38,6 +44,45 @@ const FONT_CHOICES: [&str; 3] = [
 
 /// The index of the free-text choice in FONT_CHOICES.
 const CUSTOM_FONT_CHOICE: usize = 2;
+
+/// The modules that have options of their own.
+const MODULES_WITH_OPTIONS: [&str; 4] = ["fonts", "input", "macos-input", "keybindings"];
+
+/// A titled block of content, on a slightly lighter panel.
+fn card(theme: &theme::Theme, ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(theme.card_background())
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .stroke(egui::Stroke::new(1.0, theme.darker_background))
+        .show(ui, |ui| {
+            // Every card is the same width, so the column of them reads as
+            // one column.
+            ui.set_min_width(ui.available_width());
+            ui.label(
+                egui::RichText::new(title)
+                    .strong()
+                    .color(theme.foreground)
+                    .size(14.0),
+            );
+            ui.add_space(6.0);
+            body(ui);
+        });
+}
+
+/// The button that does the thing the window is for.
+fn primary_button(theme: &theme::Theme, ui: &mut egui::Ui, text: &str, enabled: bool) -> bool {
+    let button = egui::Button::new(
+        egui::RichText::new(text)
+            .strong()
+            .color(theme.darker_background),
+    )
+    .fill(theme.accent)
+    .corner_radius(8.0)
+    .min_size(egui::vec2(0.0, 30.0));
+
+    ui.add_enabled(enabled, button).clicked()
+}
 
 struct OcsApp {
     selected: usize,
@@ -201,6 +246,20 @@ impl OcsApp {
     fn status_of(&self, id: &str) -> Vec<StatusItem> {
         self.statuses.get(id).cloned().unwrap_or_default()
     }
+
+    /// The colour and the mark of a module's state.
+    fn module_state(&self, id: &str) -> (egui::Color32, &'static str) {
+        let items = self.status_of(id);
+        if items.iter().any(|item| item.state == State::Fail) {
+            (self.theme.red, "✗")
+        } else if items.iter().any(|item| item.state == State::Warn) {
+            (self.theme.yellow, "!")
+        } else if items.is_empty() {
+            (self.theme.muted, "·")
+        } else {
+            (self.theme.green, "✓")
+        }
+    }
 }
 
 impl eframe::App for OcsApp {
@@ -212,50 +271,50 @@ impl eframe::App for OcsApp {
         // place on every frame rather than only when it changes.
         theme::apply(&self.theme, &ctx);
 
+        // A copy, so the closures below can borrow the parts of the app they
+        // need without fighting over the whole thing.
+        let theme = self.theme.clone();
         let module = modules::MODULES[self.selected];
 
         // Header.
-        egui::Panel::top("header").show(ui, |ui| {
+        egui::Panel::top("header").exact_size(66.0).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Omarchy 自訂設定");
-                ui.separator();
-                let device = match ocs_core::discovery::current_device() {
-                    modules::Device::Laptop => "laptop",
-                    modules::Device::Desktop => "desktop",
-                    modules::Device::Both => "both",
-                };
-                ui.label(format!("{} 個模組 · {device}", modules::MODULES.len()));
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new("Omarchy 自訂設定")
+                            .size(22.0)
+                            .strong()
+                            .color(theme.foreground),
+                    );
+                    let device = match ocs_core::discovery::current_device() {
+                        modules::Device::Laptop => "laptop",
+                        modules::Device::Desktop => "desktop",
+                        modules::Device::Both => "both",
+                    };
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} 個模組 · {device}",
+                            modules::MODULES.len()
+                        ))
+                        .small()
+                        .color(theme.muted),
+                    );
+                });
+
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if self.busy {
-                        ui.label("執行中…");
-                    } else if ui.button("安裝所有設定").clicked() {
+                        ui.label(egui::RichText::new("執行中…").color(theme.yellow));
+                    } else if primary_button(&theme, ui, "安裝所有設定", true) {
                         self.start(Action::Install, module.id, true);
                     }
                 });
             });
         });
 
-        // The module list, with a state dot per module.
-        let rows: Vec<(usize, &str, String, egui::Color32)> = modules::MODULES
-            .iter()
-            .enumerate()
-            .map(|(index, spec)| {
-                let items = self.status_of(spec.id);
-                let (mark, color) = if items.iter().any(|item| item.state == State::Fail) {
-                    ("✗", self.theme.red)
-                } else if items.iter().any(|item| item.state == State::Warn) {
-                    ("!", self.theme.yellow)
-                } else if items.is_empty() {
-                    ("·", self.theme.muted)
-                } else {
-                    ("✓", self.theme.green)
-                };
-                (index, spec.title, mark.to_string(), color)
-            })
-            .collect();
-
+        // The module list: the state of every module, what it does, and the
+        // way into it.
         egui::Panel::left("modules")
-            .exact_size(220.0)
+            .exact_size(264.0)
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     for category in modules::categories_in_order() {
@@ -268,171 +327,277 @@ impl eframe::App for OcsApp {
                         if group.is_empty() {
                             continue;
                         }
+
+                        ui.add_space(6.0);
                         ui.label(
                             egui::RichText::new(category)
+                                .small()
                                 .strong()
-                                .color(self.theme.dark_foreground),
+                                .color(theme.muted),
                         );
+
                         for index in group {
-                            let (_, title, mark, color) = &rows[index];
-                            let text = egui::WidgetText::concat(
-                                ui,
-                                [
-                                    egui::RichText::new(format!("{mark} "))
-                                        .color(*color)
-                                        .strong(),
-                                    egui::RichText::new(*title),
-                                ],
+                            let spec = modules::MODULES[index];
+                            let (color, _mark) = self.module_state(spec.id);
+                            let selected = self.selected == index;
+
+                            let inner = egui::Frame::new()
+                                .fill(if selected {
+                                    theme.selection
+                                } else {
+                                    egui::Color32::TRANSPARENT
+                                })
+                                .corner_radius(8.0)
+                                .inner_margin(egui::Margin::symmetric(8, 6))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let (dot, _) = ui.allocate_exact_size(
+                                            egui::vec2(8.0, 8.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        ui.painter().circle_filled(dot.center(), 3.5, color);
+                                        ui.label(egui::RichText::new(spec.title).strong().color(
+                                            if selected {
+                                                theme.foreground
+                                            } else {
+                                                theme.dark_foreground
+                                            },
+                                        ));
+                                    });
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(spec.description)
+                                                .small()
+                                                .color(theme.muted),
+                                        )
+                                        .wrap(),
+                                    );
+                                });
+
+                            // The whole row is the button, not only the title.
+                            let response = ui.interact(
+                                inner.response.rect,
+                                ui.scope_id().with(("module", index)),
+                                egui::Sense::click(),
                             );
-                            if ui.selectable_label(self.selected == index, text).clicked() {
+                            if response.clicked() {
                                 self.selected = index;
                                 self.refresh_status();
                             }
+                            ui.add_space(4.0);
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(6.0);
                     }
                 });
             });
 
-        // The output of the last run.
-        egui::Panel::bottom("log")
-            .resizable(true)
-            .default_size(180.0)
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label("執行紀錄");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button("清除").clicked() {
-                            self.log_lines.clear();
-                        }
-                    });
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .stick_to_bottom(true)
-                    .show(ui, |ui| {
-                        for line in &self.log_lines {
-                            ui.monospace(line.as_str());
-                        }
-                    });
-            });
-
-        // The selected module.
+        // The selected module, the actions and the log. They share the
+        // middle of the window: egui keeps room for the side panels, but not
+        // for a bottom one, so the height is worked out here.
         let mut pending: Option<Action> = None;
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading(module.title);
-            ui.label(module.description);
-            ui.separator();
+            // The log only takes room when there is something in it. An idle
+            // window shows the whole module, and the log opens when a run
+            // writes to it.
+            let log_height = if self.log_lines.is_empty() {
+                20.0
+            } else {
+                120.0
+            };
+            let content_height = (ui.available_height() - log_height - 56.0).max(160.0);
 
-            match module.id {
-                "fonts" => {
-                    ui.label("預設中文 GUI 字體");
-                    egui::ComboBox::from_id_salt("font_family")
-                        .selected_text(FONT_CHOICES[self.font_choice])
-                        .show_ui(ui, |ui| {
-                            for (index, label) in FONT_CHOICES.iter().enumerate() {
-                                ui.selectable_value(&mut self.font_choice, index, *label);
-                            }
-                        });
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, true])
+                .max_height(content_height)
+                .show(ui, |ui| {
+                    ui.add_space(8.0);
+                    ui.label(
+                        egui::RichText::new(module.title)
+                            .size(26.0)
+                            .strong()
+                            .color(theme.foreground),
+                    );
+                    ui.label(egui::RichText::new(module.description).color(theme.dark_foreground));
+                    ui.add_space(12.0);
 
-                    if self.font_choice == CUSTOM_FONT_CHOICE {
-                        ui.horizontal(|ui| {
-                            ui.label("family 名稱");
-                            ui.add_sized(
-                                [240.0, 18.0],
-                                egui::TextEdit::singleline(&mut self.custom_font)
-                                    .hint_text("已安裝嘅字體 family 名"),
-                            );
-                        });
-                    }
-
-                    ui.horizontal(|ui| {
-                        ui.label("字體大小");
-                        ui.add_sized(
-                            [240.0, 18.0],
-                            egui::Slider::new(&mut self.font_size, 6..=20).suffix(" pt"),
-                        );
-                    });
-
-                    ui.checkbox(&mut self.fonts_only, "只安裝字體，不改 GUI 字體設定");
-                }
-                "input" => {
-                    ui.label("RIME 方案");
-                    egui::Grid::new("schemas").num_columns(2).show(ui, |ui| {
-                        for (id, _) in core_input::SCHEMA_REPOS {
-                            let mut selected =
-                                self.input_options.schemas.iter().any(|value| value == id);
-                            if ui.checkbox(&mut selected, id).changed() {
-                                if selected {
-                                    if !self.input_options.schemas.iter().any(|value| value == id) {
-                                        self.input_options.schemas.push(id.to_string());
-                                    }
-                                } else {
-                                    self.input_options.schemas.retain(|value| value != id);
-                                }
-                            }
-                            ui.end_row();
+                    // What the module changes. Somebody who just installed
+                    // the toolkit has to be able to see this before running
+                    // it.
+                    card(&theme, ui, "會改動", |ui| {
+                        for change in module.changes {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(theme.muted, "·");
+                                ui.label(
+                                    egui::RichText::new(*change)
+                                        .size(12.0)
+                                        .color(theme.dark_foreground),
+                                );
+                            });
                         }
                     });
+                    ui.add_space(10.0);
 
-                    ui.horizontal(|ui| {
-                        ui.label("中英切換");
-                        ui.selectable_value(
-                            &mut self.input_options.shift_side,
-                            "left".to_string(),
-                            "左 Shift",
-                        );
-                        ui.selectable_value(
-                            &mut self.input_options.shift_side,
-                            "right".to_string(),
-                            "右 Shift",
-                        );
+                    if MODULES_WITH_OPTIONS.contains(&module.id) {
+                        card(&theme, ui, "選項", |ui| match module.id {
+                            "fonts" => {
+                                ui.label("預設中文 GUI 字體");
+                                egui::ComboBox::from_id_salt("font_family")
+                                    .selected_text(FONT_CHOICES[self.font_choice])
+                                    .show_ui(ui, |ui| {
+                                        for (index, label) in FONT_CHOICES.iter().enumerate() {
+                                            ui.selectable_value(
+                                                &mut self.font_choice,
+                                                index,
+                                                *label,
+                                            );
+                                        }
+                                    });
+
+                                if self.font_choice == CUSTOM_FONT_CHOICE {
+                                    ui.horizontal(|ui| {
+                                        ui.label("family 名稱");
+                                        ui.add_sized(
+                                            [240.0, 18.0],
+                                            egui::TextEdit::singleline(&mut self.custom_font)
+                                                .hint_text("已安裝嘅字體 family 名"),
+                                        );
+                                    });
+                                }
+
+                                ui.horizontal(|ui| {
+                                    ui.label("字體大小");
+                                    ui.add_sized(
+                                        [240.0, 18.0],
+                                        egui::Slider::new(&mut self.font_size, 6..=20)
+                                            .suffix(" pt"),
+                                    );
+                                });
+
+                                ui.checkbox(&mut self.fonts_only, "只安裝字體，不改 GUI 字體設定");
+                            }
+                            "input" => {
+                                ui.label("RIME 方案");
+                                egui::Grid::new("schemas").num_columns(2).show(ui, |ui| {
+                                    for (id, _) in core_input::SCHEMA_REPOS {
+                                        let mut selected = self
+                                            .input_options
+                                            .schemas
+                                            .iter()
+                                            .any(|value| value == id);
+                                        if ui.checkbox(&mut selected, id).changed() {
+                                            if selected {
+                                                if !self
+                                                    .input_options
+                                                    .schemas
+                                                    .iter()
+                                                    .any(|value| value == id)
+                                                {
+                                                    self.input_options.schemas.push(id.to_string());
+                                                }
+                                            } else {
+                                                self.input_options
+                                                    .schemas
+                                                    .retain(|value| value != id);
+                                            }
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+
+                                ui.horizontal(|ui| {
+                                    ui.label("中英切換");
+                                    ui.selectable_value(
+                                        &mut self.input_options.shift_side,
+                                        "left".to_string(),
+                                        "左 Shift",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.input_options.shift_side,
+                                        "right".to_string(),
+                                        "右 Shift",
+                                    );
+                                });
+                            }
+                            _ => {
+                                ui.checkbox(&mut self.force, "強制重寫區塊（忽略已安裝檢查）");
+                            }
+                        });
+                        ui.add_space(10.0);
+                    }
+
+                    card(&theme, ui, "目前狀態", |ui| {
+                        let items = self.status_of(module.id);
+                        if items.is_empty() {
+                            ui.label(egui::RichText::new("未有狀態").color(theme.muted));
+                        }
+                        for item in &items {
+                            let (mark, color) = match item.state {
+                                State::Ok => ("✓", theme.green),
+                                State::Warn => ("!", theme.yellow),
+                                State::Fail => ("✗", theme.red),
+                                State::Info => ("·", theme.muted),
+                            };
+                            ui.horizontal(|ui| {
+                                ui.colored_label(color, mark);
+                                ui.label(&item.label);
+                            });
+                            if let Some(detail) = &item.detail {
+                                ui.weak(detail.as_str());
+                            }
+                        }
                     });
-                }
-                "macos-input" | "keybindings" => {
-                    ui.checkbox(&mut self.force, "強制重寫區塊（忽略已安裝檢查）");
-                }
-                _ => {}
-            }
-
-            ui.separator();
-            ui.label("目前狀態");
-            let items = self.status_of(module.id);
-            for item in &items {
-                let (mark, color) = match item.state {
-                    State::Ok => ("✓", self.theme.green),
-                    State::Warn => ("!", self.theme.yellow),
-                    State::Fail => ("✗", self.theme.red),
-                    State::Info => ("·", self.theme.muted),
-                };
-                ui.horizontal(|ui| {
-                    ui.colored_label(color, mark);
-                    ui.label(&item.label);
+                    ui.add_space(12.0);
                 });
-                if let Some(detail) = &item.detail {
-                    ui.weak(detail.as_str());
-                }
-            }
 
             ui.separator();
+
+            // The actions of the selected module. They are always in the
+            // same place, whatever the module is.
             ui.horizontal(|ui| {
-                let enabled = !self.busy;
-                if ui
-                    .add_enabled(enabled, egui::Button::new("安裝 / 套用"))
-                    .clicked()
-                {
+                if primary_button(&theme, ui, "安裝 / 套用", !self.busy) {
                     pending = Some(Action::Install);
                 }
-                if ui.add_enabled(enabled, egui::Button::new("還原")).clicked() {
+                if ui
+                    .add_enabled(!self.busy, egui::Button::new("還原"))
+                    .clicked()
+                {
                     pending = Some(Action::Uninstall);
                 }
                 if ui
-                    .add_enabled(enabled, egui::Button::new("重新整理狀態"))
+                    .add_enabled(!self.busy, egui::Button::new("重新整理狀態"))
                     .clicked()
                 {
                     self.refresh_status();
                 }
             });
+
+            // The output of the last run.
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("執行紀錄")
+                        .strong()
+                        .color(theme.foreground),
+                );
+                if self.log_lines.is_empty() {
+                    ui.label(egui::RichText::new("未有輸出").small().color(theme.muted));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("清除").clicked() {
+                        self.log_lines.clear();
+                    }
+                });
+            });
+
+            if !self.log_lines.is_empty() {
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .max_height(log_height)
+                    .show(ui, |ui| {
+                        for line in &self.log_lines {
+                            ui.monospace(line.as_str());
+                        }
+                    });
+            }
         });
 
         if let Some(action) = pending {

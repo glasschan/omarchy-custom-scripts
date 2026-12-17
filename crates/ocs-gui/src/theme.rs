@@ -28,6 +28,17 @@ pub struct Theme {
     pub cyan: Color32,
 }
 
+impl Theme {
+    /// The fill of a card.
+    ///
+    /// A card is lighter than the panel, but darker than the widgets that
+    /// sit on it: a slider rail is painted with the same colour as an
+    /// inactive widget, so a card in that colour would swallow the rail.
+    pub fn card_background(&self) -> Color32 {
+        self.lighter_background.gamma_multiply(0.62)
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Theme {
