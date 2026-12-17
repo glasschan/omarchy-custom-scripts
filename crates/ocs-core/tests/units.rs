@@ -191,6 +191,47 @@ fn the_fontconfig_file_points_the_generic_families_at_the_chosen_face() {
         .contains("<test name=\"family\" qual=\"first\"><string>sans-serif</string></test>"));
 }
 
+/// The window tells the core which family and size it wants. The core
+/// has to keep both: if it replaced them with its own defaults, the size
+/// slider in the window would do nothing.
+#[test]
+fn the_size_the_caller_chose_is_kept() {
+    let mut options = fonts::Options {
+        font_size: "14".to_string(),
+        env_font_size: Some("14".to_string()),
+        ..Default::default()
+    };
+
+    fonts::choose_font_config(&mut options);
+
+    assert_eq!(options.font_size, "14");
+}
+
+/// A family the caller named is kept when it is installed. When it is not,
+/// the documented fallback takes over: MiSans VF if that is installed, and
+/// the system sans when it is not.
+#[test]
+fn the_family_the_caller_chose_is_kept() {
+    let family = "Source Han Sans HK";
+    let mut options = fonts::Options {
+        font_name: family.to_string(),
+        env_font_name: Some(family.to_string()),
+        env_font_size: Some("10".to_string()),
+        ..Default::default()
+    };
+
+    fonts::choose_font_config(&mut options);
+
+    let expected = if fonts::check_font_installed(family) {
+        family.to_string()
+    } else if fonts::check_font_installed(fonts::DEFAULT_FONT_NAME) {
+        fonts::DEFAULT_FONT_NAME.to_string()
+    } else {
+        String::new()
+    };
+    assert_eq!(options.font_name, expected);
+}
+
 #[test]
 fn the_fontconfig_file_is_stable_for_the_same_face() {
     assert_eq!(

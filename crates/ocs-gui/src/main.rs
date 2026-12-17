@@ -26,16 +26,24 @@ use ocs_core::status::{self, State, StatusItem};
 const DONE: &str = "__ocs_done__";
 
 /// The font choices offered in the window.
-const FONT_CHOICES: [(&str, &str); 3] = [
-    ("MiSans VF", "MiSans VF"),
-    ("OPPO Sans 4.0", "OPPO Sans 4.0"),
-    ("跟系統預設", ""),
+///
+/// The first two name a family that ships with the toolkit. The third one is
+/// a free-text family: the reader types the name of a font that is already
+/// installed, which is what the bash prompt offered as "其他".
+const FONT_CHOICES: [&str; 3] = [
+    "MiSans VF",
+    "OPPO Sans 4.0",
+    "自訂…（自己輸入 family 名稱）",
 ];
+
+/// The index of the free-text choice in FONT_CHOICES.
+const CUSTOM_FONT_CHOICE: usize = 2;
 
 struct OcsApp {
     selected: usize,
     font_choice: usize,
     font_size: u32,
+    custom_font: String,
     fonts_only: bool,
     force: bool,
     input_options: core_input::Options,
@@ -58,6 +66,7 @@ impl OcsApp {
             selected: 0,
             font_choice: 0,
             font_size: 10,
+            custom_font: String::new(),
             fonts_only: false,
             force: false,
             input_options: core_input::Options::default(),
@@ -76,10 +85,15 @@ impl OcsApp {
 
     /// The font options the window describes.
     fn build_font_options(&self) -> core_fonts::Options {
+        // The core treats env_font_name and env_font_size as "the caller has
+        // already decided, do not prompt and do not fall back". The window
+        // has decided, so the choices travel that way: otherwise the core
+        // would replace the size with its default and the slider would do
+        // nothing.
         let mut options = core_fonts::Options {
             font_size: self.font_size.to_string(),
             env_font_name: None,
-            env_font_size: None,
+            env_font_size: Some(self.font_size.to_string()),
             ..Default::default()
         };
 
@@ -88,13 +102,23 @@ impl OcsApp {
             options.fonts_specified = true;
             options.gui_font = "none".to_string();
             options.font_name = String::new();
-        } else {
-            options.font_name = FONT_CHOICES[self.font_choice].1.to_string();
-            options.gui_font = match self.font_choice {
-                0 => "misans".to_string(),
-                1 => "opposans".to_string(),
-                _ => "none".to_string(),
+        } else if self.font_choice == CUSTOM_FONT_CHOICE {
+            // A family the reader typed in. An empty field means the
+            // default family, the same way the bash prompt did.
+            let typed = self.custom_font.trim();
+            let family = if typed.is_empty() {
+                core_fonts::DEFAULT_FONT_NAME.to_string()
+            } else {
+                typed.to_string()
             };
+            options.font_name = family.clone();
+            options.env_font_name = Some(family);
+        } else if self.font_choice == 1 {
+            options.font_name = core_fonts::FONT_FAMILY_OPPOSANS.to_string();
+            options.gui_font = "opposans".to_string();
+        } else {
+            options.font_name = core_fonts::FONT_FAMILY_MISANS.to_string();
+            options.gui_font = "misans".to_string();
         }
         options
     }
@@ -304,12 +328,23 @@ impl eframe::App for OcsApp {
                 "fonts" => {
                     ui.label("預設中文 GUI 字體");
                     egui::ComboBox::from_id_salt("font_family")
-                        .selected_text(FONT_CHOICES[self.font_choice].1)
+                        .selected_text(FONT_CHOICES[self.font_choice])
                         .show_ui(ui, |ui| {
-                            for (index, (_, label)) in FONT_CHOICES.iter().enumerate() {
+                            for (index, label) in FONT_CHOICES.iter().enumerate() {
                                 ui.selectable_value(&mut self.font_choice, index, *label);
                             }
                         });
+
+                    if self.font_choice == CUSTOM_FONT_CHOICE {
+                        ui.horizontal(|ui| {
+                            ui.label("family 名稱");
+                            ui.add_sized(
+                                [240.0, 18.0],
+                                egui::TextEdit::singleline(&mut self.custom_font)
+                                    .hint_text("已安裝嘅字體 family 名"),
+                            );
+                        });
+                    }
 
                     ui.horizontal(|ui| {
                         ui.label("字體大小");
