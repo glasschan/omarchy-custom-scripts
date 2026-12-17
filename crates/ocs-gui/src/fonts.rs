@@ -63,27 +63,56 @@ fn desktop_font() -> Option<PathBuf> {
 /// That would put the wrong face in the window without a word. fc-list is
 /// the list of what is really there, so a family that is not in it is
 /// treated as missing and the next candidate is used instead.
+///
+/// The format has to end with a newline. fc-list prints one font per line
+/// only because of that newline: without it the whole listing comes out as
+/// a single line, and a parser that walks the lines finds one font and
+/// gives up.
 fn resolve_font_file(family: &str) -> Option<PathBuf> {
+    let listing = cmd::capture("fc-list", &["--format=%{family}\t%{file}\t%{style}\n"])?;
+    let file = find_in_listing(&listing, family)?;
+    let path = PathBuf::from(file);
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// Find the file of a family in an fc-list listing.
+///
+/// The listing has one font per line: the family names, the file and the
+/// style, separated by tabs. A font can answer to more than one family, so
+/// the first column is a list. The regular face wins over the bold one,
+/// because that is the face a window wants.
+///
+/// This part is pure, so it can be tested without the fonts of the machine.
+fn find_in_listing(listing: &str, family: &str) -> Option<String> {
     let wanted = normalize(family);
     if wanted.is_empty() {
         return None;
     }
 
-    let listing = cmd::capture("fc-list", &["--format=%{family}\t%{file}"])?;
+    let mut fallback = None;
     for line in listing.lines() {
-        let Some((families, file)) = line.split_once('\t') else {
+        let mut columns = line.split('\t');
+        let (Some(families), Some(file), Some(style)) =
+            (columns.next(), columns.next(), columns.next())
+        else {
             continue;
         };
         if !families.split(',').any(|name| normalize(name) == wanted) {
             continue;
         }
-        let path = PathBuf::from(file.trim());
-        if path.is_file() {
-            return Some(path);
+
+        let styles: Vec<&str> = style.split(',').map(str::trim).collect();
+        if styles.len() == 1 && styles[0].eq_ignore_ascii_case("regular") {
+            return Some(file.trim().to_string());
         }
+        fallback.get_or_insert_with(|| file.trim().to_string());
     }
 
-    None
+    fallback
 }
 
 /// Compare font names without the spaces and the dashes, because the same
@@ -198,4 +227,100 @@ pub fn install(ctx: &egui::Context) {
         .insert(egui::FontFamily::Monospace, chain);
 
     ctx.set_fonts(definitions);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{desktop_font, find_in_listing};
+
+    /// A listing in the shape fc-list prints: one font per line, family names
+    /// first, then the file, then the style.
+    const LISTING: &str = concat!(
+        "Noto Serif Tamil ExtraCondensed\t/usr/share/fonts/noto/NotoSerifTamil.ttf\tRegular\n",
+        "JetBrainsMono Nerd Font,JetBrainsMono NF\t/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf\tBold\n",
+        "JetBrainsMono Nerd Font,JetBrainsMono NF\t/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf\tRegular\n",
+        "OPPO Sans 4.0\t/usr/share/fonts/OPPO Sans 4.0.ttf\tRegular\n",
+    );
+
+    #[test]
+    fn the_regular_face_wins_over_the_bold_one() {
+        let file = find_in_listing(LISTING, "JetBrainsMono Nerd Font").unwrap();
+        assert!(
+            file.ends_with("JetBrainsMonoNerdFont-Regular.ttf"),
+            "{file}"
+        );
+    }
+
+    /// The family may be written with a space, and the font may answer to
+    /// more than one name.
+    #[test]
+    fn the_family_is_matched_ignoring_spaces_and_case() {
+        let file = find_in_listing(LISTING, "jetbrains mono nerd font").unwrap();
+        assert!(
+            file.ends_with("JetBrainsMonoNerdFont-Regular.ttf"),
+            "{file}"
+        );
+    }
+
+    #[test]
+    fn a_family_that_is_not_installed_is_not_found() {
+        assert!(find_in_listing(LISTING, "This Font Does Not Exist").is_none());
+    }
+
+    /// fc-list prints one font per line only because the format ends with a
+    /// newline. Without it the whole listing is a single line, and a parser
+    /// that walks the lines finds one font and gives up. That bug put the
+    /// wrong face in the window without a word, so it is pinned here.
+    #[test]
+    fn a_listing_without_newlines_is_not_misread_as_one_font() {
+        let squashed = LISTING.replace('\n', "");
+        assert!(find_in_listing(&squashed, "JetBrainsMono Nerd Font").is_none());
+        assert!(find_in_listing(LISTING, "JetBrainsMono Nerd Font").is_some());
+    }
+
+    /// The listing the window really reads has to have one font per line.
+    /// This is the check that would have caught the bug above on the machine
+    /// it happened on, instead of a screenshot nobody compared.
+    #[test]
+    fn the_real_font_listing_has_one_font_per_line() {
+        let listing =
+            ocs_core::cmd::capture("fc-list", &["--format=%{family}\t%{file}\t%{style}\n"])
+                .expect("fc-list has to be there");
+
+        let lines: Vec<&str> = listing.lines().collect();
+        assert!(
+            lines.len() > 1,
+            "fc-list printed {} line(s): the format has to end with a newline",
+            lines.len()
+        );
+        for line in lines.iter().take(20) {
+            assert_eq!(
+                line.split('\t').count(),
+                3,
+                "every line has to hold the families, the file and the style: {line:?}"
+            );
+        }
+    }
+
+    /// The font the desktop uses has to be found, or the window falls back to
+    /// the interface font and stops looking like the rest of the system.
+    #[test]
+    fn the_desktop_font_is_found() {
+        let Some(family) = ocs_core::cmd::capture("omarchy", &["font", "current"]) else {
+            // No Omarchy on this machine: nothing to check.
+            return;
+        };
+        let family = family.trim().to_string();
+        if family.is_empty() {
+            return;
+        }
+
+        let Some(path) = desktop_font() else {
+            panic!("the desktop font {family:?} was not found");
+        };
+        assert!(
+            path.is_file(),
+            "the desktop font {family:?} resolved to {path:?}, which is not a file"
+        );
+    }
 }
