@@ -341,7 +341,17 @@ pub(crate) fn print_module_list() {
     }
 }
 
+/// Rust ignores SIGPIPE, so a closed pipe turns into a panic the moment
+/// a line is printed. `ocs list | head` should just stop, the way every other
+/// command line tool does.
+fn restore_default_sigpipe() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 fn main() -> ExitCode {
+    restore_default_sigpipe();
     log::set_color(log::stdout_is_terminal());
 
     let cli = Cli::parse();

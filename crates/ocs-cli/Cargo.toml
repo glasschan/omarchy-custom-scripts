@@ -13,3 +13,6 @@ path = "src/main.rs"
 [dependencies]
 ocs-core = { path = "../ocs-core" }
 clap = { version = "4", features = ["derive"] }
+# Only for SIGPIPE: the command line tool has to die quietly when its output
+# is piped into something that stops reading, the way every other tool does.
+libc = "0.2"

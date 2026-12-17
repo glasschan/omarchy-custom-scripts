@@ -145,21 +145,32 @@ pub fn install(ctx: &egui::Context) {
 
     // The faces are in priority order; egui picks the first one that has the
     // glyph, so the desktop font leads and the Chinese face follows it.
+    let mut chain: Vec<String> = Vec::new();
     for (index, (_, bytes)) in faces.iter().enumerate() {
         let key = format!("{FAMILY}_{index}");
         let data = egui::FontData::from_owned(bytes.clone());
         definitions.font_data.insert(key.clone(), data.into());
-        definitions
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .push(key.clone());
-        definitions
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .push(key);
+        chain.push(key);
     }
+
+    // egui's own icon and emoji faces stay behind them, so a symbol that no
+    // real font has still shows up.
+    for name in ["egui-icons", "NotoEmoji-Regular", "emoji-icon-font"] {
+        if definitions.font_data.contains_key(name) {
+            chain.push(name.to_string());
+        }
+    }
+
+    // The families are replaced, not appended to. egui's built-in faces
+    // (Ubuntu-Light, Hack) come first in the default list and egui takes the
+    // first face that has the glyph, so appending would leave every Latin
+    // letter in the built-in font and the desktop font would never be used.
+    definitions
+        .families
+        .insert(egui::FontFamily::Proportional, chain.clone());
+    definitions
+        .families
+        .insert(egui::FontFamily::Monospace, chain);
 
     ctx.set_fonts(definitions);
 }

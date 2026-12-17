@@ -33,6 +33,11 @@ Root owns the workspace definition (`../Cargo.toml`).
   the egui visuals; `fonts.rs` loads the desktop's current font first and
   the bundled Chinese face after it. Both are re-read while the window is
   open, so a theme switch shows up.
+- **The font families are replaced, not appended to.** egui takes the first
+  face in a family that has the glyph, and its built-in faces come first in
+  the default list. Appending the desktop font leaves every Latin letter in
+  the built-in font, so `fonts.rs` overwrites the whole chain: the desktop
+  font, then the bundled Chinese face, then egui's icon faces.
 - **A module shows up in the window for free.** The module list, the status
   dots and the per-module options come from `modules.rs`, `status.rs` and
   the module's own options struct. A new module needs a row in
