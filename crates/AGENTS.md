@@ -19,6 +19,11 @@ Root owns the workspace definition (`../Cargo.toml`).
 
 - **`ocs-core` owns the behaviour.** `runner.rs` dispatches every action;
   the CLI and the window call it and add nothing of their own.
+- **The menu is built from the module table.** `crates/ocs-cli/src/menu.rs`
+  numbers its entries from `modules::MODULES`, so a module that is registered
+  there shows up in the menu without a line of menu code. The menu asks for a
+  line only when the terminal can answer; otherwise it prints the module
+  list and exits, so it never blocks a script.
 - **The window never blocks.** The window runs a module action on a worker
   thread and collects the output through the log sink in `ocs_core::log`.
   A function that blocks (a download, a service restart) belongs in the

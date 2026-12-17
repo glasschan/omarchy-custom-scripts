@@ -31,6 +31,11 @@ MiSans and OPPO Sans files), `test-e2e.sh` (the end to end harness),
 - **Install, uninstall, status.** Each module supports `--install`,
   `--uninstall` and `--status`; the CLI keeps the old `-i`, `-u`, `-s`
   and `-h` flags, and the last action flag on the command line wins.
+- **No argument opens the menu.** `ocs` without a subcommand shows the
+  numbered menu the bash `setup-all.sh` showed: install one module, restore
+  one module, install everything, restore everything, show the status. Without
+  a terminal to answer the prompt on it prints the module list and exits, so
+  it never hangs in a pipe or a script.
 - **Idempotency is mandatory.** Running the install twice must leave every
   file byte-identical (no duplicate lines, no stacking); the uninstall must
   return each file to its exact pre-install state, and a file that did not
@@ -83,6 +88,11 @@ MiSans and OPPO Sans files), `test-e2e.sh` (the end to end harness),
   keep the rule in a user config file.
 - Writing a file: use `write_atomic`, so a reader never sees a half-written
   config.
+- The window and the core agree on the family and the size through
+  `fonts::Options::env_font_name` and `env_font_size`. The core reads those
+  as: the caller has already decided, do not prompt and do not fall back. A
+  window choice that does not travel that way is replaced by the default,
+  which is how the size slider ended up doing nothing.
 - Running an external command: go through `cmd`, with explicit arguments.
   Nothing is passed through a shell, so no value can be reinterpreted.
 - The retired bash implementation still holds the reasoning behind some

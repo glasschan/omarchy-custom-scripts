@@ -7,6 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
+mod menu;
+
 use ocs_core::discovery::{current_device, module_applies_here};
 use ocs_core::fonts;
 use ocs_core::input;
@@ -32,8 +34,10 @@ enum Action {
     long_about = "由 Rust 重寫嘅 Omarchy 自訂設定工具：字體、Chromium 縮放、fcitx5-rime 輸入法、鍵盤觸控板、快捷鍵。"
 )]
 struct Cli {
+    /// The subcommand. Without one the interactive menu opens, which is what
+    /// the bash setup-all.sh did when it was run with no argument.
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand, Debug)]
@@ -317,29 +321,38 @@ fn show_all_status(font_options: &fonts::Options, input_options: &input::Options
     }
 }
 
+/// Print every module, grouped by category.
+pub(crate) fn print_module_list() {
+    header("可用設定模組");
+    println!();
+    for category in modules::categories_in_order() {
+        let group: Vec<&modules::ModuleSpec> = modules::MODULES
+            .iter()
+            .filter(|module| module.category == category)
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        println!("▼ {category}");
+        for module in group {
+            println!("  {:<14} {}", module.id, module.description);
+        }
+        println!();
+    }
+}
+
 fn main() -> ExitCode {
     log::set_color(log::stdout_is_terminal());
 
     let cli = Cli::parse();
 
-    match cli.command {
+    let Some(command) = cli.command else {
+        return menu::run();
+    };
+
+    match command {
         Command::List => {
-            header("可用設定模組");
-            println!();
-            for category in modules::categories_in_order() {
-                let group: Vec<&modules::ModuleSpec> = modules::MODULES
-                    .iter()
-                    .filter(|module| module.category == category)
-                    .collect();
-                if group.is_empty() {
-                    continue;
-                }
-                println!("▼ {category}");
-                for module in group {
-                    println!("  {:<14} {}", module.id, module.description);
-                }
-                println!();
-            }
+            print_module_list();
             ExitCode::SUCCESS
         }
         Command::Fonts(args) => {

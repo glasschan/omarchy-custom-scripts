@@ -346,6 +346,17 @@ test_cli_contract() {
     else
         bad "cli: list exits 0"
     fi
+
+    # No argument opens the interactive menu. With no terminal to answer on
+    # it has to print the modules and stop instead of waiting for input.
+    local no_args_output no_args_status
+    no_args_output="$(HOME="$home" PATH="$SANDBOX/bin:$PATH" "$OCS_BIN" </dev/null 2>&1)"
+    no_args_status=$?
+    if [[ "$no_args_status" == "0" ]] && printf '%s' "$no_args_output" | grep -q "fonts"; then
+        ok "cli: no argument lists the modules and exits 0"
+    else
+        bad "cli: no argument lists the modules and exits 0" "$no_args_output"
+    fi
 }
 
 test_user_content_survives() {
