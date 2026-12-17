@@ -1,18 +1,13 @@
 #!/bin/bash
 
 # setup-keybindings.sh
-# 設定自訂快捷鍵 - 截圖、錄影、剪貼簿管理 (Omarchy v4 Lua 設定)
-# - ALT SHIFT + Q: 區域截圖
-# - ALT SHIFT + E: 視窗截圖
-# - ALT SHIFT + F: 全螢幕截圖
-# - ALT SHIFT + R: 螢幕錄影
-# - ALT SHIFT CTRL + R: 螢幕錄影 (含攝影機)
-# - ALT SHIFT + A: 顏色選擇器
-# - ALT SHIFT + O: OCR 文字辨識
+# 設定自訂快捷鍵 - 剪貼簿管理 (Omarchy v4 Lua 設定)
 # - CTRL + `: 開啟剪貼簿管理員 (Omarchy v4 內建)
+# 截圖/錄影/OCR/取色快捷鍵已由 OmaSwiss plugin 嘅 Quick capture 取代 (2026-09 移除)
 # 以 marker 區塊附加到 ~/.config/hypr/bindings.lua，唔會重寫整個檔案
 # Category: 快捷鍵
-# Description: 設定截圖/錄影/剪貼簿快捷鍵
+# Description: 設定剪貼簿管理員快捷鍵
+# Device: both
 
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,42 +22,6 @@ LUA_SNAPSHOT_NAME="bindings-lua"
 
 BEGIN_MARKER="-- BEGIN custom keybindings (setup-keybindings.sh)"
 END_MARKER="-- END custom keybindings (setup-keybindings.sh)"
-OCR_BIND_MARKER='Extract text (OCR)'
-OCR_PKG="tesseract-data-chi_tra"
-OCR_READY=0
-
-# 檢查依賴（OCR 語言包係可選依賴，另由 ensure_ocr_lang 處理）
-check_dependencies() {
-    info "檢查依賴..."
-
-    if ! command -v omarchy-capture-screenshot &>/dev/null; then
-        error "omarchy-capture-screenshot 未安裝（需要 Omarchy v4）"
-    fi
-
-    info "依賴檢查完成"
-}
-
-# OCR 語言包（可選）：缺失時經 install_package 補裝；補裝失敗唔中止安裝
-check_ocr_lang() {
-    tesseract --list-langs 2>/dev/null | grep -q "chi_tra"
-}
-
-ensure_ocr_lang() {
-    if check_ocr_lang; then
-        OCR_READY=1
-        return 0
-    fi
-
-    warn "偵測不到 tesseract chi_tra 語言包，經 install_package 補裝 $OCR_PKG ..."
-    install_package "$OCR_PKG"
-
-    if check_ocr_lang; then
-        OCR_READY=1
-    else
-        warn "$OCR_PKG 補裝後仍缺 chi_tra；OCR 快捷鍵暫不安裝，其餘快捷鍵照常設定（補裝成功後重跑 -i 即可加上）"
-    fi
-}
-
 # 檢查是否已安裝
 is_installed() {
     [[ -f "$BINDINGS_LUA" ]] && grep -qF -- "$BEGIN_MARKER" "$BINDINGS_LUA"
@@ -91,36 +50,14 @@ reload_and_verify() {
     fi
 }
 
-# 附加自訂快捷鍵區塊（OCR 部分視乎 OCR_READY 決定是否寫入）
+# 附加自訂快捷鍵區塊（只留剪貼簿；截圖/錄影/OCR 交由 OmaSwiss）
 append_block() {
     cat >>"$BINDINGS_LUA" <<'EOF'
 
 -- BEGIN custom keybindings (setup-keybindings.sh)
--- 截圖（v4 預設 PRINT 已有截圖；以下係 ALT SHIFT 組合鍵）
-o.bind("ALT + SHIFT + Q", "Screenshot (region)", "omarchy-capture-screenshot region")
-o.bind("ALT + SHIFT + E", "Screenshot (window)", "omarchy-capture-screenshot windows")
-o.bind("ALT + SHIFT + F", "Screenshot (fullscreen)", "omarchy-capture-screenshot fullscreen")
-
--- Color picker
-o.bind("ALT + SHIFT + A", "Color picker", "pkill hyprpicker || hyprpicker -a")
-
--- Screen recording
-o.bind("ALT + SHIFT + R", "Screen recording", "omarchy-capture-screenrecording")
-o.bind("ALT + SHIFT + CTRL + R", "Screen recording (with camera)", "omarchy-capture-screenrecording --with-webcam")
-
--- Clipboard manager (Omarchy v4 內建剪貼簿，取代 v3 walker + elephant)
+-- Clipboard manager (Omarchy v4 內建剪貼簿，取代 v3 walker + elephant；
+-- 另有 Omarchy 預設 SUPER+CTRL+V)
 o.bind("CTRL + grave", "Clipboard manager", "omarchy-shell shell toggle omarchy.clipboard")
-EOF
-
-    if (( OCR_READY )); then
-        cat >>"$BINDINGS_LUA" <<'EOF'
-
--- OCR text extraction (中英混合)
-o.bind("ALT + SHIFT + O", "Extract text (OCR)", "env OMARCHY_OCR_LANGS=eng+chi_tra omarchy-capture-text")
-EOF
-    fi
-
-    cat >>"$BINDINGS_LUA" <<'EOF'
 -- END custom keybindings (setup-keybindings.sh)
 EOF
 }
@@ -134,18 +71,6 @@ setup_hypr_keybindings() {
     [[ "$1" == "-f" || "$1" == "--force" ]] && force=true
 
     if is_installed; then
-        # 區塊已存在但缺 OCR 快捷鍵，而家語言包就緒：重寫本區塊補上
-        if (( OCR_READY )) && ! grep -qF -- "$OCR_BIND_MARKER" "$BINDINGS_LUA"; then
-            info "OCR 語言包已就緒，補上 OCR 快捷鍵"
-            snapshot_original "$STATE_DIR" "$BINDINGS_LUA" "$LUA_SNAPSHOT_NAME"
-            strip_block "$BINDINGS_LUA" "$BEGIN_MARKER" "$END_MARKER" || \
-                warn "找不到結束標記，已刪至檔尾；請檢查 $BINDINGS_LUA"
-            append_block
-            info "快捷鍵已附加至 $BINDINGS_LUA"
-            reload_and_verify
-            return
-        fi
-
         if $force; then
             info "強制重寫自訂快捷鍵區塊..."
             snapshot_original "$STATE_DIR" "$BINDINGS_LUA" "$LUA_SNAPSHOT_NAME"
@@ -208,16 +133,6 @@ show_status() {
     if [[ -f "$BINDINGS_LUA" ]]; then
         if is_installed; then
             echo -e "  ${GREEN}✓${NC} 自訂快捷鍵已安裝"
-
-            if check_ocr_lang; then
-                if grep -qF -- "$OCR_BIND_MARKER" "$BINDINGS_LUA"; then
-                    echo -e "  ${GREEN}✓${NC} OCR 快捷鍵已就緒 (chi_tra)"
-                else
-                    echo -e "  ${YELLOW}!${NC} OCR 快捷鍵未寫入（重跑 -i 可加入）"
-                fi
-            else
-                echo -e "  ${YELLOW}!${NC} OCR 快捷鍵未就緒（缺 $OCR_PKG 語言包，重跑 -i 可補裝）"
-            fi
         else
             echo -e "  ${RED}✗${NC} 自訂快捷鍵未安裝"
         fi
@@ -237,18 +152,12 @@ usage() {
     echo "  -s, --status      顯示目前狀態"
     echo "  -h, --help        顯示此說明"
     echo ""
-    echo "注意:"
-    echo "  OCR (ALT SHIFT + O) 係可選依賴 — 需要 $OCR_PKG 語言包；"
-    echo "  缺失時 -i 會自動經 install_package 補裝，補裝唔成其餘快捷鍵照常安裝"
-    echo ""
 }
 
 # 安裝模式
 install() {
     info "開始設定自訂快捷鍵..."
 
-    check_dependencies
-    ensure_ocr_lang
     setup_hypr_keybindings "${1:-}"
 
     echo
@@ -257,17 +166,6 @@ install() {
     info "=============================="
     echo
     echo "新增的快捷鍵："
-    echo "  ALT SHIFT + Q      → 區域截圖"
-    echo "  ALT SHIFT + E      → 視窗選取截圖"
-    echo "  ALT SHIFT + F      → 全螢幕截圖"
-    echo "  ALT SHIFT + R      → 開始螢幕錄影"
-    echo "  ALT SHIFT CTRL + R → 開始螢幕錄影 (含攝影機)"
-    echo "  ALT SHIFT + A      → 顏色選擇器"
-    if (( OCR_READY )); then
-        echo "  ALT SHIFT + O      → OCR 文字辨識 (中英混合)"
-    else
-        echo "  ALT SHIFT + O      → 未就緒（缺 $OCR_PKG 語言包；補裝成功後重跑 -i 即可加上）"
-    fi
     echo '  CTRL + `           → 開啟剪貼簿管理員 (Omarchy 內建)'
     echo
     echo "剪貼簿管理員亦可用預設快捷鍵 SUPER+CTRL+V 開啟"

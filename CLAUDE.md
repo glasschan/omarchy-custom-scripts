@@ -38,11 +38,12 @@ All scripts follow this pattern:
 
 | Script | Purpose | Key Files Modified |
 | -------- | --------- | ------------------- |
-| `setup-fonts.sh` | Fonts (default MiSans VF 10) + GTK/fontconfig | `~/.config/fontconfig/fonts.conf`, gsettings, `~/.local/share/fonts/` |
+| `setup-fonts.sh` | Fonts (default MiSans VF 10; bundled `fonts/` first, `--fonts`/`--gui-font` flags) + GTK/fontconfig | `~/.config/fontconfig/fonts.conf`, gsettings, `~/.local/share/fonts/` |
 | `setup-chromium-scale.sh` | Chromium/Electron scale factor 1 | `~/.config/chromium-flags.conf` |
-| `setup-input.sh` | fcitx5-rime + Quick Cangjie input method | `~/.local/share/fcitx5/rime/*`, `~/.config/fcitx5/{config,profile}` |
+| `setup-input.sh` | fcitx5-rime + selectable RIME schemas (`--schemas`/`--shift`) | `~/.local/share/fcitx5/rime/*`, `~/.config/fcitx5/{config,profile}` |
 | `setup-macos-input.sh` | Keyboard/trackpad tuning | `~/.config/hypr/input.lua` (marker block) |
-| `setup-keybindings.sh` | Custom screenshot/recording/clipboard bindings | `~/.config/hypr/bindings.lua` (marker block) |
+| `setup-keybindings.sh` | Clipboard manager binding (Quick capture/OmaSwiss owns screenshot/recording/OCR) | `~/.config/hypr/bindings.lua` (marker block) |
+| `install-wizard.sh` | Interactive Chinese installer TUI (device filter, fonts/input submenus) using `lib/discovery.sh` | runs selected setup scripts with their CLI flags |
 
 Retired scripts live in `archive/` (not discovered by `setup-all.sh`, no longer registered in `test-idempotency.sh`): `setup-rime-scj.sh`, `setup-looknfeel.sh`, `setup-foot.sh`, `setup-distrobox.sh`, `fix-spotify-scale.sh`, `fix-chrome-keyring.sh`. `archive/lib` is a symlink to `../lib`, so archived scripts still source `common.sh` and can be run by hand.
 
@@ -194,9 +195,10 @@ Structural rules lint.sh enforces, each from a real breakage:
 ### Fonts (setup-fonts.sh) and Chromium Scale
 
 - Defaults are `FONT_NAME="MiSans VF"` / `FONT_SIZE=10`; both are the `fc-list` family names (OPPO Sans is `OPPO Sans 4.0`, MiSans is `MiSans VF`)
-- Resolution order: `FONT_NAME`/`FONT_SIZE` env vars (skip the matching prompt) → TTY prompts on `-i` (family: 1 MiSans VF, 2 OPPO Sans 4.0, 3 free text; size 6–20, default 10) → defaults when non-interactive (`install_all`, CI, pipes). Selected families that are not installed fall back to MiSans VF, then to an empty name / `Sans`
-- `-d, --download` only downloads MiSans + OPPO Sans (both, if missing), refreshes `fc-cache`, and skips GTK/fontconfig changes
-- `fonts.conf` points `sans-serif`, `sans`, `system-ui`, `ui-sans-serif`, `-apple-system`, `BlinkMacSystemFont` at `$FONT_NAME`, plus the `Liberation Sans` rule that actually takes effect (Omarchy's `50-omarchy.conf` rewrites `sans-serif` to Liberation Sans first); `monospace` is untouched. A CJK/Nerd Font/emoji alias is appended. No empty `fonts.conf` is written when `FONT_NAME` is blank
+- Resolution order: `--fonts`/`--gui-font` flags (used by `install-wizard.sh`; skip prompts) → `FONT_NAME`/`FONT_SIZE` env vars → TTY prompts on `-i` (family: 1 MiSans VF, 2 OPPO Sans 4.0, 3 free text; size 6–20, default 10) → defaults when non-interactive (`install_all`, CI, pipes). `--fonts misans,opposans` installs only those fonts (no GUI config without `--gui-font`); `--gui-font misans|opposans|none` sets or skips GTK/fontconfig. Selected families that are not installed fall back to MiSans VF, then to an empty name / `Sans`
+- Bundled `fonts/MiSansVF.ttf` and `fonts/OPPO Sans 4.0.ttf` are installed/copied first; official download is only the fallback when the local file is missing
+- `-d, --download` only installs/downloads fonts, refreshes `fc-cache`, and skips GTK/fontconfig changes
+- `fonts.conf` points generic `sans-serif`/`system-ui`/`ui-sans-serif`/`-apple-system`/`BlinkMacSystemFont` at `$FONT_NAME` using `qual="first"` only: `Liberation Sans` (what Omarchy's `50-omarchy.conf` assigns generic sans-serif to) and `sans-serif` (stock fallback); `monospace` is untouched. A charset rule for fontique's Han sample `0x4eca` sends CJK fallback to `$FONT_NAME`, and a CJK/Nerd Font/emoji alias is appended. Never use `qual="any"` on generic family names (see the hijack note below). No empty `fonts.conf` is written when `FONT_NAME` is blank
 - `-u` restores the three GTK keys from `gtk-fonts`, restores/removes `fonts.conf`, and deletes only font files recorded in `installed-fonts` (files it copied in that did not exist before); user-owned fonts stay, and `~/.local/share/fonts/` is kept when other files remain
 - Chromium scale: `setup-chromium-scale.sh` writes `--force-device-scale-factor=1` into `~/.config/chromium-flags.conf`, preserves other flags, replaces an existing value in place, and creates the default flag block when the file is absent; `-u` restores the pre-install file (absent → removed)
 
@@ -210,7 +212,8 @@ Structural rules lint.sh enforces, each from a real breakage:
 - IM env vars (`QT_IM_MODULE` etc.) are Omarchy v4 defaults — scripts don't set them
 - The script checks/repairs `~/.config/fcitx5/profile` (post-v4-upgrade corruption left rime unreachable)
 - `-u` fully restores what `-i` changed in `~/.config/fcitx5/{profile,config}`: `-i` snapshots originals (via the shared `lib/common.sh` `snapshot_original` — never overwritten, `<name>.absent` marker when absent) to `~/.local/state/omarchy-custom-scripts/setup-input/`, so repeat `-i` keeps the true pre-install state; `-u` restores byte-identical via `restore_original`, removes files it created, and deletes the snapshot dir with `cleanup_state_dir`
-- The custom rime yamls (`scj6.custom.yaml`, `default.custom.yaml`) are snapshotted before being overwritten and restored by `-u`; downloaded `rime-scj` yamls are recorded in `installed-rime-files`, and `-u` removes only those. It never touches `scj6.userdb`, `*.userdb`, `scj6.dict.yaml`, `build/` or `sync/`
+- Selectable schemes via `--schemas scj6,quick5,...` (repos in `SCHEMA_REPOS`: scj6/cangjie5/quick5/bopomofo/luna_pinyin/jyutping/boshiamy) and `--shift left|right`; default is `scj6` + right Shift. `default.custom.yaml` lists the chosen schema list and Shift side; `scj6.custom.yaml` is only written when scj6 is selected
+- The custom rime yamls (`scj6.custom.yaml`, `default.custom.yaml`) are snapshotted before being overwritten and restored by `-u`; downloaded schema yamls are recorded in `installed-rime-files`, and `-u` removes only those. It never touches `scj6.userdb`, `*.userdb`, `*.dict.yaml` user data, `build/` or `sync/`
 - Auto-deploy: restart the service, wait up to 10s for `rime/build/`
 - **kb_options must stay `compose:caps`** (v3 value): v4's default adds `shift:both_capslock_cancel`, which breaks rime's alone-Right-Shift CN/EN toggle (XKB-level interference). `setup-macos-input.sh` overrides this in its `input.lua` marker block — don't drop that line
 
@@ -242,9 +245,14 @@ Before merging any new script:
 
 - **README.md** - Contains detailed rationale for each design choice
 - **`setup-macos-input.sh` / `setup-keybindings.sh`** - Reference pattern for v4 marker-block Lua config scripts
-- **`setup-fonts.sh`** - Font defaults, TTY prompts, and snapshot round trips (`archive/fix-spotify-scale.sh` is the minimal append-only version)
+- **`setup-fonts.sh`** - Font defaults, bundled `fonts/` local install before download, `--fonts`/`--gui-font` flags, TTY prompts, and snapshot round trips (`archive/fix-spotify-scale.sh` is the minimal append-only version)
 - **`setup-chromium-scale.sh`** - Minimal single-file example: guard check, snapshot, `-u`; shows the `-i`/`-u` strict-pair pattern for a file that may not exist
 - **`setup-all.sh`** - Shows how all scripts are orchestrated
+- **`install-wizard.sh` + `lib/discovery.sh`** - Interactive wizard and shared device/category discovery
+
+#### **fontconfig Generic Family Hijack (`qual="any"`)**
+
+`48-guessfamily.conf` / `49-sansserif.conf` append `sans-serif` / `monospace` to explicit family queries. A rule testing `qual="any"` on a generic family with `binding="strong"` therefore matches almost every family lookup and makes fontconfig return one family for every request. Rune/fontique (Strata) discards the substituted family when loading CJK fallback, causing tofu (missing glyph boxes). `setup-fonts.sh` must use `qual="first"` for generic requests (Omarchy `50-omarchy.conf` assigns `sans-serif` to `Liberation Sans`, so match `Liberation Sans` first, plus `sans-serif` as stock fallback) and scope CJK fallback with a `charset` rule for fontique's Han sample (`0x4eca`).
 
 ## Dependencies
 

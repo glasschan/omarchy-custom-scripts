@@ -24,7 +24,9 @@
 | **系統設定** | `setup-chromium-scale.sh` | Chromium / Electron scale factor（1） |
 | **輸入法** | `setup-input.sh` | fcitx5-rime + 快速倉頡 |
 | **鍵盤** | `setup-macos-input.sh` | 鍵盤 / 觸控板微調 |
-| **快捷鍵** | `setup-keybindings.sh` | 截圖、錄影、OCR、剪貼簿快捷鍵 |
+| **快捷鍵** | `setup-keybindings.sh` | 剪貼簿管理員快捷鍵（截圖/錄影/OCR 由 OmaSwiss Quick capture 負責） |
+
+另有 `install-wizard.sh` 互動中文安裝精靈（裝置分流、字體/輸入法子選單，經 `lib/discovery.sh` 共用 discovery）。
 
 > v3 專屬腳本 `setup-keyboard-swap.sh` 與 `setup-gaming.sh` 已在 v4 移除（Hyprland 改用 Lua 設定後不再適用），保留在 `v3` branch。
 
@@ -33,6 +35,9 @@
 ```bash
 # 互動選單（預設）
 ./setup-all.sh
+
+# 中文安裝精靈（可選字體/輸入法方案）
+./install-wizard.sh
 
 # 一鍵安裝所有
 ./setup-all.sh -i
@@ -58,10 +63,11 @@
 - **GTK 字體**：預設 MiSans VF 10（family 名要跟 `fc-list`：MiSans 係 `MiSans VF`，OPPO Sans 係 `OPPO Sans 4.0`）
   - 為什麼：支援 CJK、個人覺得耐看
 - **可選 family / 大小**：喺 TTY 互動執行 `-i` 會問 family（1 MiSans VF、2 OPPO Sans 4.0、3 自行輸入）同大小（6–20，預設 10）；非互動（`install_all`、CI、pipe）一律用預設唔會停低問。`FONT_NAME` / `FONT_SIZE` 環境變數會覆寫並跳過對應嘅提問
-- **字體自動下載**：`-i` 時 `fc-list` 搵唔到字體就自動下載到 `~/.local/share/fonts/` 並更新字體快取；下載嘅係 MiSans 同 OPPO Sans 兩隻（`-s` 會獨立顯示兩者安裝狀態）
-- **`-d, --download`**：只下載字體（MiSans + OPPO Sans），唔套用 GTK / fontconfig 設定
-- **Electron / Chromium 字體**：寫 `~/.config/fontconfig/fonts.conf`，將 `sans-serif`、`system-ui`、`-apple-system`、`BlinkMacSystemFont` 等 generic family 指去同一個 `$FONT_NAME`（`monospace` 唔郁，terminal 保留 JetBrainsMono Nerd Font）
-  - 為什麼：Electron / Chromium 唔讀 GTK 設定，只問 fontconfig；Omarchy 預設 `50-omarchy.conf` 會將 `sans-serif` 指派去 Liberation Sans，所以要用 `Liberation Sans` 嗰條規則先真正蓋過
+- **字體安裝**：`-i` 時 `fc-list` 搵唔到字體就優先由 repo 內建 `fonts/` 複製到 `~/.local/share/fonts/`，冇內建檔先 fallback 下載；`--fonts misans,opposans` 可只裝指定款式（`--gui-font misans|opposans|none` 設定或略過 GUI 字體）
+- **`-d, --download`**：只安裝字體，唔套用 GTK / fontconfig 設定
+- **Electron / Chromium 字體**：寫 `~/.config/fontconfig/fonts.conf`，將 generic `sans-serif`、`system-ui`、`-apple-system`、`BlinkMacSystemFont` 指去 `$FONT_NAME`（`monospace` 唔郁，terminal 保留 JetBrainsMono Nerd Font）
+  - 為什麼：Electron / Chromium 唔讀 GTK 設定，只問 fontconfig；Omarchy 預設 `50-omarchy.conf` 會將 `sans-serif` 指派去 Liberation Sans，所以要用 `Liberation Sans`（`qual="first"`）先真正蓋過
+  - **唔用 `qual="any"`**：fontconfig 會幫指定 family 查詢加 generic，`qual="any"` 會搶走所有 family 查詢，令 Rune/Strata CJK fallback 失敗變豆腐字；另加 Han fallback charset (`0x4eca`) rule，指定字體（例如 Strata 的 JetBrains Mono）缺中文時 fallback 去 `$FONT_NAME`
   - 附 CJK（Noto CJK）+ Nerd Font + Noto Color Emoji fallback；`-u` 會還原原狀（原本冇檔就刪走）
 - **`-u` 還原**：由 `-i` 時嘅快照還原 GTK 三個字體 key 原值同 `fonts.conf`，並移除本腳本複製入 `~/.local/share/fonts/` 嘅字體檔（只刪安裝前唔存在、記錄喺 `installed-fonts` 嘅檔案；用家自己嘅字體檔唔會掂，字體資料夾仲有其他檔案就保留）。原本冇嘅檔案會刪走。`-i` 冇改過嘅嘢，`-u` 唔會掂
 
@@ -89,7 +95,7 @@
   - 寫入 profile 後即時 `fcitx5-remote -r` 叫 fcitx5 重讀，唔使登出
   - 你自己加嘅其他輸入法（例如 pinyin）會保留，只係移除 `keyboard-*`
 - **F4 切換輸入法方案**（scj6 ↔ 倉頡五代 ↔ 朙月拼音）
-- **右 Shift 切換中英文**
+- **右 Shift 切換中英文**：`--shift left` 可改左 Shift；`--schemas scj6,quick5,...` 可選多個方案（cangjie5/quick5/bopomofo/luna_pinyin/jyutping/boshiamy）
 - **自動部署**：執行後會自動重啟 fcitx5 並等待部署完成（最長 10 秒）
 - **`-c` 開啟圖形設定**：`./setup-input.sh -c`（或安裝完喺互動終端確認）打開 `fcitx5-configtool`，開喺背景，唔會卡住 script
 - **`-u` 完整還原**：`-i` 修改 `fcitx5/profile`、`config` 同自訂 rime yaml（`scj6.custom.yaml`、`default.custom.yaml`）前先記錄原狀快照（存於 `~/.local/state/omarchy-custom-scripts/setup-input/`），`-u` 還原至 byte-identical；檔案原本不存在則整個移除，不留空殼
@@ -157,14 +163,17 @@
 .
 ├── lib/
 │   ├── common.sh                    # 共用函式庫（顏色、紀錄函數、套件管理等）
+│   ├── discovery.sh                 # 腳本探索 + Device 分流（setup-all / wizard 共用）
 │   └── AGENTS.md                    # DOX 子文件：lib 契約
+├── fonts/                           # 內建 MiSans VF / OPPO Sans 4.0（優先於下載）
 ├── AGENTS.md                        # DOX 根文件：專案契約與索引
+├── install-wizard.sh                # 中文安裝精靈（互動 TUI）
 ├── setup-all.sh                     # 主程式，自動探索所有腳本 + 互動選單
 ├── setup-fonts.sh                   # 字體設定
 ├── setup-chromium-scale.sh          # Chromium / Electron scale factor
 ├── setup-input.sh                   # 輸入法設定
 ├── setup-macos-input.sh             # 鍵盤/觸控板設定
-├── setup-keybindings.sh             # 截圖/錄影/OCR/剪貼簿快捷鍵
+├── setup-keybindings.sh             # 剪貼簿管理員快捷鍵
 ├── test-idempotency.sh              # 冪等性測試工具
 ├── lint.sh                          # Lint 入口（規則見 .shellcheckrc）
 ├── .shellcheckrc                    # shellcheck 專案規則
@@ -186,7 +195,7 @@
 | `-s`, `--status` | 顯示目前狀態 |
 | `-h`, `--help` | 顯示說明 |
 
-個別腳本另有額外參數：`setup-fonts.sh` 嘅 `-d, --download`（只下載字體）、`setup-input.sh` 嘅 `-c, --config`（開 fcitx5-configtool）、`setup-macos-input.sh` 同 `setup-keybindings.sh` 嘅 `-f, --force`（強制重寫 marker 區塊）、`setup-all.sh` 嘅 `-m, --menu`（互動選單）。
+個別腳本另有額外參數：`setup-fonts.sh` 嘅 `-d, --download`（只下載字體）、`--fonts misans,opposans`、`--gui-font misans|opposans|none`、`setup-input.sh` 嘅 `-c, --config`（開 fcitx5-configtool）、`--schemas scj6,quick5,...`、`--shift left|right`、`setup-macos-input.sh` 同 `setup-keybindings.sh` 嘅 `-f, --force`（強制重寫 marker 區塊）、`setup-all.sh` 嘅 `-m, --menu`（互動選單）。
 
 ### 新增腳本 QA 檢查清單 ✅
 

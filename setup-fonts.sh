@@ -16,6 +16,14 @@ source "$SCRIPT_DIR/lib/common.sh"
 #   MiSans 可變字型係 "MiSans VF"，OPPO Sans 係 "OPPO Sans 4.0"
 DEFAULT_FONT_NAME="MiSans VF"
 DEFAULT_FONT_SIZE=10
+FONT_LOCAL_DIR="$SCRIPT_DIR/fonts"
+FONT_FAMILY_MISANS="MiSans VF"
+FONT_FAMILY_OPPOSANS="OPPO Sans 4.0"
+
+# CLI 選項：--fonts misans,opposans / --gui-font misans|opposans|none
+FONTS=()
+FONTS_SPECIFIED=false
+GUI_FONT_OPTION=""
 
 # FONT_NAME / FONT_SIZE 環境變數有設就優先；冇設先用預設（TTY 互動會問）。
 # ENV_* 保留「用家真係有冇設過」，FONT_* 係今次實際用嘅值。
@@ -61,6 +69,60 @@ record_installed_font() {
     mkdir -p "$STATE_DIR"
     [[ -f "$INSTALLED_FONTS_FILE" ]] || : > "$INSTALLED_FONTS_FILE"
     grep -qxF -- "$name" "$INSTALLED_FONTS_FILE" || printf '%s\n' "$name" >> "$INSTALLED_FONTS_FILE"
+}
+
+parse_fonts_arg() {
+    local raw="$1" id
+    local normalized
+    local -a ids=()
+    normalized=$(echo "$raw" | tr ',' ' ')
+    read -r -a ids <<< "$normalized"
+    FONTS=()
+    for id in "${ids[@]}"; do
+        case "$id" in
+            misans|opposans) FONTS+=("$id") ;;
+            *) warn "忽略未知字體: $id (可用: misans, opposans)" ;;
+        esac
+    done
+    FONTS_SPECIFIED=true
+}
+
+parse_gui_font_arg() {
+    local val="${1:-}"
+    GUI_FONT_OPTION="$val"
+    case "$val" in
+        misans) FONT_NAME="$FONT_FAMILY_MISANS" ;;
+        opposans) FONT_NAME="$FONT_FAMILY_OPPOSANS" ;;
+        none|"") : ;;
+        *) warn "忽略無效 --gui-font 值: $val (可用: misans, opposans, none)" ; GUI_FONT_OPTION="" ;;
+    esac
+}
+
+font_family() {
+    case "$1" in
+        misans) echo "$FONT_FAMILY_MISANS" ;;
+        opposans) echo "$FONT_FAMILY_OPPOSANS" ;;
+    esac
+}
+
+# 從 repo 內建 fonts/ 安裝；冇內建檔先 fallback 下載
+install_local_font() {
+    local id="$1" src name
+    case "$id" in
+        misans) src="$FONT_LOCAL_DIR/MiSansVF.ttf"; name="MiSansVF.ttf" ;;
+        opposans) src="$FONT_LOCAL_DIR/OPPO Sans 4.0.ttf"; name="OPPO Sans 4.0.ttf" ;;
+        *) return 1 ;;
+    esac
+    [[ -f "$src" ]] || return 1
+    mkdir -p "$FONT_DIR"
+    if [[ -f "$FONT_DIR/$name" ]]; then
+        detail "字體已存在，保留原檔: $FONT_DIR/$name"
+    else
+        cp "$src" "$FONT_DIR/"
+        record_installed_font "$name"
+    fi
+    detail "已安裝內建字體: $FONT_DIR/$name"
+    return 0
 }
 
 # 下載並安裝 MiSans
@@ -160,24 +222,41 @@ update_font_cache() {
     info "字體快取更新完成"
 }
 
-# 自動下載字體
+# 自動安裝/下載字體（依 --fonts 選擇；預設兩款）
 auto_download_fonts() {
     local need_update=false
-    
-    if ! check_font_installed "MiSans"; then
-        download_misans
-        need_update=true
-    else
-        info "MiSans 已安裝，跳過下載"
+    local selected=("${FONTS[@]}")
+
+    if [[ ${#selected[@]} -eq 0 ]]; then
+        selected=(misans opposans)
     fi
-    
-    if ! check_font_installed "OPPO Sans"; then
-        download_opposans
-        need_update=true
-    else
-        info "OPPO Sans 已安裝，跳過下載"
-    fi
-    
+
+    local id
+    for id in "${selected[@]}"; do
+        case "$id" in
+            misans)
+                if check_font_installed "MiSans"; then
+                    info "MiSans 已安裝，跳過下載"
+                elif install_local_font misans; then
+                    need_update=true
+                else
+                    download_misans
+                    need_update=true
+                fi
+                ;;
+            opposans)
+                if check_font_installed "OPPO Sans"; then
+                    info "OPPO Sans 已安裝，跳過下載"
+                elif install_local_font opposans; then
+                    need_update=true
+                else
+                    download_opposans
+                    need_update=true
+                fi
+                ;;
+        esac
+    done
+
     if $need_update; then
         update_font_cache
     fi
@@ -233,8 +312,13 @@ prompt_font_size() {
 choose_font_config() {
     local interactive=false
     [[ -t 0 ]] && interactive=true
+    if $FONTS_SPECIFIED || [[ -n "$GUI_FONT_OPTION" ]]; then
+        interactive=false
+    fi
 
-    if [[ -n "$ENV_FONT_NAME" ]]; then
+    if [[ -n "$GUI_FONT_OPTION" && "$GUI_FONT_OPTION" != "none" ]]; then
+        detail "使用 --gui-font: $FONT_NAME"
+    elif [[ -n "$ENV_FONT_NAME" ]]; then
         detail "使用 FONT_NAME 環境變數: $FONT_NAME"
     elif $interactive; then
         FONT_NAME="$(prompt_font_family)"
@@ -309,10 +393,12 @@ setup_fonts() {
     info "GTK 字體設定完成"
 }
 
-# fontconfig 覆寫內容：sans-serif / system-ui / -apple-system 等全部指向
-# $FONT_NAME，令 Electron / Chromium / 網頁都用同一個 UI 字體。
-# 注意：50-omarchy.conf 會先將 sans-serif 改寫成 Liberation Sans，所以真正
-# 生效嘅係 "Liberation Sans" 嗰條規則。
+# fontconfig 覆寫內容：generic sans-serif / 中文 fallback 指向 $FONT_NAME，
+# 令 Electron / Chromium / 網頁同指定字體（例如 Strata 嘅 JetBrains Mono）缺中文字時
+# fallback 去 GUI 中文字體。
+# 重要：一律用 qual="first"，唔可以用 qual="any" 配 generic family — 48-guessfamily /
+# 49-sansserif 會幫指定 family 查詢加 sans-serif / monospace，qual="any" 會搶走所有
+# 指定 family 查詢，令 Rune/fontique 載入 CJK fallback 失敗（Strata 豆腐字）。
 fontconfig_config() {
     cat <<XML
 <?xml version="1.0"?>
@@ -320,76 +406,48 @@ fontconfig_config() {
 <fontconfig>
   <description>Generic sans / system-ui families point at $FONT_NAME (Electron, Chromium, web pages)</description>
 
-  <!-- GTK 有 gsettings 管字體，Electron / Chromium 只問 fontconfig 嘅
-       generic family。50-omarchy.conf 將 sans-serif 指派去 Liberation Sans
-       （binding=strong），而本檔經 50-user.conf 喺佢之後載入，所以可以蓋過。 -->
-
+  <!-- 50-omarchy.conf 將 generic sans-serif assign 做 Liberation Sans（binding=strong），
+       本檔經 50-user.conf 喺佢之後載入；見到嘅第一個 family 係 Liberation Sans。
+       stock fontconfig 就較少改寫，保留 sans-serif 作後備。 -->
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>sans-serif</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>Liberation Sans</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>sans</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
-  </match>
-
-  <!-- 真正命中嘅一條：sans-serif 已經被改寫成 Liberation Sans。 -->
-  <match target="pattern">
-    <test name="family" qual="any">
-      <string>Liberation Sans</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>sans-serif</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>system-ui</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>system-ui</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>ui-sans-serif</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>ui-sans-serif</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>-apple-system</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>-apple-system</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
   <match target="pattern">
-    <test name="family" qual="any">
-      <string>BlinkMacSystemFont</string>
-    </test>
-    <edit name="family" mode="assign" binding="strong">
-      <string>$FONT_NAME</string>
-    </edit>
+    <test name="family" qual="first"><string>BlinkMacSystemFont</string></test>
+    <edit name="family" mode="prepend_first" binding="strong"><string>$FONT_NAME</string></edit>
   </match>
 
-  <!-- OPPO Sans / MiSans 都冇全套 CJK、Nerd Font 圖示同 emoji，補返 fallback。
-       monospace 唔郁，terminal 繼續用 JetBrainsMono Nerd Font。 -->
+  <!-- Han-script fallback 查詢（fontique / Rune 用 charset sample 今 = 0x4eca）：
+       指定字體冇中文字時 fallback 去 GUI 字體；唔影響指定 family 查詢。 -->
+  <match target="pattern">
+    <test name="charset" qual="any"><charset><int>0x4eca</int></charset></test>
+    <edit name="family" mode="prepend" binding="strong"><string>$FONT_NAME</string></edit>
+  </match>
+
+  <!-- $FONT_NAME 冇嘅字形（Nerd Font 圖示、emoji 等）補 fallback；monospace 唔郁，
+       terminal 繼續用 JetBrainsMono Nerd Font。 -->
   <alias binding="same">
     <family>$FONT_NAME</family>
     <accept>
@@ -524,6 +582,11 @@ show_status() {
 # 安裝模式
 install() {
     info "開始設定字體..."
+    if $FONTS_SPECIFIED && [[ -z "$GUI_FONT_OPTION" || "$GUI_FONT_OPTION" == "none" ]]; then
+        auto_download_fonts
+        info "字體安裝完成（未改 GUI 字體設定）"
+        return 0
+    fi
     setup_fonts
     setup_fontconfig
     info "字體設定完成！"
@@ -548,6 +611,8 @@ usage() {
     echo "  -i, --install     安裝/設定字體 (預設)"
     echo "  -u, --uninstall   還原字體設定同移除本腳本裝嘅字體檔"
     echo "  -d, --download    只下載字體不安裝"
+    echo "  --fonts <list>    指定安裝字體, 逗號分隔 (misans,opposans)"
+    echo "  --gui-font <id>   設定預設中文 GUI 字體 (misans|opposans|none)"
     echo "  -s, --status      顯示目前狀態"
     echo "  -h, --help        顯示此說明"
     echo ""
@@ -557,32 +622,50 @@ usage() {
     echo "Chromium scale 設定已獨立為 setup-chromium-scale.sh。"
     echo ""
     echo "Examples:"
-    echo "  $SCRIPT_NAME              # 設定字體 (自動下載)"
+    echo "  $SCRIPT_NAME              # 設定字體 (repo fonts/ 內建優先, 否則下載)"
+    echo "  $SCRIPT_NAME --fonts misans --gui-font opposans -i"
     echo "  $SCRIPT_NAME -s           # 顯示狀態"
     echo "  FONT_NAME=\"OPPO Sans 4.0\" FONT_SIZE=11 $SCRIPT_NAME -i"
 }
 
 # 主程式
 main() {
-    case "${1:-}" in
-        -u|--uninstall)
-            uninstall
-            ;;
-        -d|--download)
-            auto_download_fonts
-            ;;
-        -s|--status)
-            show_status
-            ;;
-        -h|--help)
-            usage
-            ;;
-        -i|--install|"")
-            install
-            ;;
-        *)
-            error "未知選項: $1"
-            ;;
+    local action=""
+    if [[ $# -eq 0 ]]; then
+        action="install"
+    fi
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -u|--uninstall) action="uninstall"; shift ;;
+            -d|--download) action="download"; shift ;;
+            -s|--status) action="show_status"; shift ;;
+            -h|--help) usage; return 0 ;;
+            -i|--install) action="install"; shift ;;
+            --fonts)
+                if [[ -z "${2:-}" ]]; then
+                    error "--fonts 需要參數 (misans,opposans)"
+                fi
+                parse_fonts_arg "$2"
+                shift 2
+                ;;
+            --gui-font)
+                if [[ -z "${2:-}" ]]; then
+                    error "--gui-font 需要參數 (misans|opposans|none)"
+                fi
+                parse_gui_font_arg "$2"
+                shift 2
+                ;;
+            *)
+                error "未知選項: $1"
+                ;;
+        esac
+    done
+
+    case "$action" in
+        uninstall) uninstall ;;
+        download) auto_download_fonts ;;
+        show_status) show_status ;;
+        install|"") install ;;
     esac
 }
 

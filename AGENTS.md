@@ -11,7 +11,7 @@ Branch mapping: `master` targets Omarchy v4 (Hyprland Lua configs, fcitx5 under 
 
 ## Ownership
 
-Root owns: `setup-all.sh` (orchestrator + interactive menu), all `setup-*.sh` feature scripts, `fix-*.sh` one-off fixes, `test-idempotency.sh`, `lint.sh` + `.shellcheckrc` (the project lint entry point and its rules), `README.md`, `CLAUDE.md`. `lib/` is owned by its child doc below.
+Root owns: `setup-all.sh` (orchestrator + interactive menu), `install-wizard.sh` (interactive Chinese installer), all `setup-*.sh` feature scripts, `fix-*.sh` one-off fixes, `fonts/` bundled MiSans/OPPO Sans files, `test-idempotency.sh`, `lint.sh` + `.shellcheckrc` (the project lint entry point and its rules), `README.md`, `CLAUDE.md`. `lib/` is owned by its child doc below.
 
 `docs/agents/` holds engineering-skill config, not code: `issue-tracker.md` (work lives in GitHub issues for `glasschan/omarchy-custom-scripts`), `triage-labels.md` (five canonical labels), `domain.md` (single-context: `GLOSSARY.md` + `docs/adr/`, created lazily). Edit these files directly; skills read them, nothing else does.
 
@@ -27,7 +27,10 @@ Root owns: `setup-all.sh` (orchestrator + interactive menu), all `setup-*.sh` fe
 - Hyprland v4 Lua configs (`input.lua`, `bindings.lua`) are modified by appending `-- BEGIN/END ... (setup-X.sh)` marker blocks — never rewrite the Omarchy template; `-u` removes only the BEGIN..END span via `lib/common.sh` `strip_block <file> <begin> <end>` (single implementation; scripts keep only their path + marker strings), so user content appended after the block survives; the helper still accepts a missing END (falling back to truncating to EOF) but `lint.sh` R1 forbids any active script from calling it with only two arguments
 - State snapshots: scripts that rewrite existing user files snapshot originals to `~/.local/state/omarchy-custom-scripts/<script>/` at `-i` (a `<name>.absent` marker when the file didn't exist; an existing snapshot is never overwritten); `-u` restores from the snapshot and removes the snapshot dir. Single implementation in `lib/common.sh`: `snapshot_original`/`restore_original`/`cleanup_state_dir <state_dir> <file> <name>` (consumers: `setup-input.sh`, `setup-fonts.sh`, `setup-chromium-scale.sh`, `setup-macos-input.sh`, `setup-keybindings.sh`). `setup-fonts.sh` also writes the three GTK font key values to `gtk-fonts` and the font files it copied to `installed-fonts` in the same state dir; `setup-input.sh` records newly copied rime files in `installed-rime-files`. The GTK file holds `gsettings get` output, and `-u` feeds it back to `gsettings set` rather than resetting to the schema default. `-i`/`-u` are a strict pair: no snapshot means `-i` made no change, so `-u` must leave the file untouched — never a second, ad-hoc restore mechanism (`.bak.*` files, `ls -1t` picking)
 - Never edit `/usr/share/omarchy/` or `~/.local/share/omarchy/` (Omarchy defaults); user configs live in `~/.config/...`; uninstall reverts only what the script changed
-- No interactive prompts during install except optional-feature confirmations
+- Script discovery shared with `install-wizard.sh` lives in `lib/discovery.sh` (category/description/device metadata, `current_device`/`script_applies_here`); setup/fix scripts declare `# Device: laptop|desktop|both` and `setup-all.sh -i` skips non-applicable scripts
+- fontconfig rules must not use `qual="any"` on generic family names (`sans-serif`, `monospace`) — fontconfig appends generics to explicit family queries, so it hijacks named families and breaks Rune/Strata CJK fallback (tofu); `setup-fonts.sh` matches generic requests with `qual="first"` (`Liberation Sans`/`sans-serif`) and scopes Han fallback by charset (`0x4eca`)
+- No interactive prompts during install except optional-feature confirmations (`setup-fonts.sh` prompts for family/size on a TTY unless `--fonts`/`--gui-font` or `FONT_NAME`/`FONT_SIZE` is set)
+- `setup-fonts.sh` and `setup-input.sh` accept composable CLI options used by `install-wizard.sh`: `--fonts misans,opposans`, `--gui-font misans|opposans|none`, `--schemas scj6,quick5,...`, `--shift left|right`
 
 ## Work Guidance
 

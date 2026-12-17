@@ -6,6 +6,7 @@
 # 環境變數 (QT_IM_MODULE 等) 已是 Omarchy 預設，此腳本只需管理 rime 設定檔
 # Category: 輸入法
 # Description: 安裝 Fcitx5 + 快速倉頡
+# Device: both
 
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +24,51 @@ STATE_DIR="$HOME/.local/state/omarchy-custom-scripts/setup-input"
 # setup_rime_scj 只記錄「安裝前唔存在、由 -i 複製入去」嘅 yaml 檔名（append-only）；
 # remove_rime_scj 只會按呢份記錄移除，唔會掂 scj6.userdb/build/sync 等用戶資料
 RIME_FILES_RECORD="$STATE_DIR/installed-rime-files"
+declare -A SCHEMA_REPOS=(
+    [scj6]="rime/rime-scj"
+    [cangjie5]="rime/rime-cangjie"
+    [quick5]="rime/rime-quick"
+    [bopomofo]="rime/rime-bopomofo"
+    [luna_pinyin]="rime/rime-pinyin"
+    [jyutping]="rime/rime-jyutping"
+    [boshiamy]="yorkxin/rime-boshiamy"
+)
+SHIFT_SIDE="right"
+SCHEMAS=()
+parse_shift_arg() {
+    case "${1:-right}" in
+        left) SHIFT_SIDE="left" ;;
+        right) SHIFT_SIDE="right" ;;
+        *) warn "忽略無效 shift 值: ${1:-} (可用: left, right)" ;;
+    esac
+}
+parse_schemas_arg() {
+    local raw="$1" id normalized
+    local -a ids=()
+    normalized=$(echo "$raw" | tr ',' ' ')
+    read -r -a ids <<< "$normalized"
+    for id in "${ids[@]}"; do
+        if [[ -n "${SCHEMA_REPOS[$id]:-}" ]]; then SCHEMAS+=("$id"); else warn "忽略未知輸入方案: $id"; fi
+    done
+}
+check_default_custom() {
+    local schemas=("$@") s
+    [[ ${#schemas[@]} -eq 0 ]] && schemas=(scj6)
+    [[ -f "$RIME_DIR/default.custom.yaml" ]] || return 1
+    grep -q "switcher" "$RIME_DIR/default.custom.yaml" || return 1
+    grep -q "ascii_composer" "$RIME_DIR/default.custom.yaml" || return 1
+    if [[ "$SHIFT_SIDE" == "left" ]]; then
+        grep -q "Shift_L: commit_code" "$RIME_DIR/default.custom.yaml" || return 1
+        grep -q "Shift_R: noop" "$RIME_DIR/default.custom.yaml" || return 1
+    else
+        grep -q "Shift_L: noop" "$RIME_DIR/default.custom.yaml" || return 1
+        grep -q "Shift_R: commit_code" "$RIME_DIR/default.custom.yaml" || return 1
+    fi
+    for s in "${schemas[@]}"; do
+        grep -q "schema: $s" "$RIME_DIR/default.custom.yaml" || return 1
+    done
+    return 0
+}
 
 # 檢查 rime-scj 是否安裝
 check_rime_scj() {
@@ -34,18 +80,6 @@ check_scj6_custom() {
     if [[ -f "$RIME_DIR/scj6.custom.yaml" ]]; then
         grep -q "ascii_mode" "$RIME_DIR/scj6.custom.yaml" && \
         grep -q "reset: 1" "$RIME_DIR/scj6.custom.yaml"
-    else
-        return 1
-    fi
-}
-
-# 檢查 default.custom.yaml
-check_default_custom() {
-    if [[ -f "$RIME_DIR/default.custom.yaml" ]]; then
-        grep -q "schema: scj6" "$RIME_DIR/default.custom.yaml" && \
-        grep -q "schema: cangjie5" "$RIME_DIR/default.custom.yaml" && \
-        grep -q "ascii_composer" "$RIME_DIR/default.custom.yaml" && \
-        grep -q "switcher" "$RIME_DIR/default.custom.yaml"
     else
         return 1
     fi
@@ -89,66 +123,60 @@ setup_fcitx5_config() {
     install_package "fcitx5-config-qt"
 }
 
-# 安裝 rime-scj
-setup_rime_scj() {
-    info "檢查 rime-scj..."
-
-    if check_rime_scj; then
-        info "rime-scj 已安裝，跳過"
+# 安裝一個 RIME 方案 (repo 由 SCHEMA_REPOS 提供)；只記錄安裝前唔存在嘅 yaml
+install_schema() {
+    local id="$1"
+    local repo="${SCHEMA_REPOS[$id]:-}"
+    [[ -n "$repo" ]] || { warn "未知輸入方案: $id"; return 1; }
+    if [[ -f "$RIME_DIR/$id.schema.yaml" ]]; then
+        info "$id 已安裝，跳過"
         return 0
     fi
-
-    info "下載並安裝 rime-scj..."
+    info "下載並安裝 $id ($repo)..."
     mkdir -p "$RIME_DIR"
-
     local temp_dir
     temp_dir=$(mktemp -d)
-    git clone --depth 1 https://github.com/rime/rime-scj.git "$temp_dir"
-
-    # 記錄每個安裝前唔存在嘅 yaml（append-only，重複跑唔會再記錄）
+    if ! git clone --depth 1 "https://github.com/$repo.git" "$temp_dir"; then
+        rm -rf "$temp_dir"
+        warn "$id 下載失敗"
+        return 1
+    fi
     local src base
-    for src in "$temp_dir"/*.yaml; do
+    while IFS= read -r src; do
         [[ -f "$src" ]] || continue
         base=$(basename "$src")
-        [[ -e "$RIME_DIR/$base" ]] && continue
-        if [[ -f "$RIME_FILES_RECORD" ]] && grep -qxF -- "$base" "$RIME_FILES_RECORD"; then
-            continue
-        fi
+        if [[ -e "$RIME_DIR/$base" ]]; then continue; fi
+        if [[ -f "$RIME_FILES_RECORD" ]] && grep -qxF -- "$base" "$RIME_FILES_RECORD"; then continue; fi
         mkdir -p "$STATE_DIR"
         printf '%s\n' "$base" >> "$RIME_FILES_RECORD"
-    done
-
-    cp "$temp_dir"/*.yaml "$RIME_DIR/"
+        cp "$src" "$RIME_DIR/$base"
+    done < <(find "$temp_dir" -maxdepth 2 -name '*.yaml' -type f | sort)
     rm -rf "$temp_dir"
-
-    detail "已安裝檔案:"
-    # shellcheck disable=SC2012  # 檔名固定為 scj6.*，冇空格或特殊字元
-    ls -la "$RIME_DIR"/scj6.* | sed 's/^/  /'
-
-    info "rime-scj 安裝完成"
-}
-
-# 移除 rime-scj（只移除 -i 新增嘅 yaml，保留 userdb/dict/build/sync 等用戶資料）
-remove_rime_scj() {
-    info "移除 rime-scj..."
-
-    if [[ ! -f "$RIME_FILES_RECORD" ]]; then
-        warn "冇 rime-scj 安裝記錄（$RIME_FILES_RECORD），唔會移除任何檔案"
+    if [[ -f "$RIME_DIR/$id.schema.yaml" ]]; then
+        info "$id 安裝完成"
         return 0
     fi
+    warn "$id 安裝失敗: $RIME_DIR/$id.schema.yaml 不存在"
+    return 1
+}
 
+# 移除本腳本安裝嘅 yaml（保留 userdb/build/sync 等用戶資料）
+remove_rime_scj() {
+    info "移除本腳本安裝嘅 RIME 檔案..."
+    if [[ ! -f "$RIME_FILES_RECORD" ]]; then
+        warn "冇 RIME 安裝記錄（$RIME_FILES_RECORD），唔會移除任何檔案"
+        return 0
+    fi
     local name
     while IFS= read -r name; do
         [[ -z "$name" ]] && continue
-        # 記錄只應有單純檔名；有路徑就跳過，避免 rm 走出 rime 目錄
         [[ "$name" == */* ]] && continue
         if [[ -f "$RIME_DIR/$name" ]]; then
             rm -f -- "$RIME_DIR/$name"
             detail "已移除 $RIME_DIR/$name"
         fi
     done < "$RIME_FILES_RECORD"
-
-    info "rime-scj 已移除"
+    info "RIME 檔案已移除"
 }
 
 # 設定 scj6.custom.yaml
@@ -187,27 +215,29 @@ remove_scj6_custom() {
     info "scj6.custom.yaml 已還原"
 }
 
-# 設定 default.custom.yaml
+# 設定 default.custom.yaml (包含所選 schemes + shift side)
 setup_default_custom() {
-    info "檢查 default.custom.yaml..."
-
-    if check_default_custom; then
+    local schemas=("$@")
+    [[ ${#schemas[@]} -eq 0 ]] && schemas=(scj6)
+    if check_default_custom "${schemas[@]}"; then
         info "default.custom.yaml 已設定，跳過"
         return 0
     fi
-
-    info "建立 default.custom.yaml..."
+    info "建立 default.custom.yaml (中英切換: ${SHIFT_SIDE} Shift)..."
     mkdir -p "$RIME_DIR"
-
-    # 覆寫前先記錄用戶原有版本（唔存在就留 .absent），-u 先可以原狀還原
+    local shift_l shift_r
+    if [[ "$SHIFT_SIDE" == "left" ]]; then
+        shift_l="commit_code"; shift_r="noop"
+    else
+        shift_l="noop"; shift_r="commit_code"
+    fi
     snapshot_original "$STATE_DIR" "$RIME_DIR/default.custom.yaml" default-custom
-
-    cat > "$RIME_DIR/default.custom.yaml" << 'EOF'
-patch:
-  schema_list:
-    - schema: scj6
-    - schema: cangjie5
-    - schema: luna_pinyin
+    {
+        echo "patch:"
+        echo "  schema_list:"
+        local s
+        for s in "${schemas[@]}"; do echo "    - schema: $s"; done
+        cat <<EOF
   menu:
     page_size: 5
   switcher:
@@ -215,17 +245,16 @@ patch:
       - F4
   ascii_composer:
     switch_key:
-      Shift_L: noop
-      Shift_R: commit_code
+      Shift_L: $shift_l
+      Shift_R: $shift_r
       Control_L: noop
       Control_R: noop
       Caps_Lock: noop
       Eisu_toggle: noop
 EOF
-
+    } > "$RIME_DIR/default.custom.yaml"
     detail "default.custom.yaml 內容:"
     sed 's/^/  /' "$RIME_DIR/default.custom.yaml"
-
     info "default.custom.yaml 建立完成"
 }
 
@@ -358,12 +387,16 @@ redeploy_rime() {
     restart_fcitx5
 
     info "等待部署完成..."
-    local count=0
+    local probes=("${SCHEMAS[@]}")
+    [[ ${#probes[@]} -eq 0 ]] && probes=(scj6)
+    local count=0 s
     while [[ $count -lt 10 ]]; do
-        if [[ -d "$RIME_DIR/build" ]] && [[ -f "$RIME_DIR/build/scj6.schema.yaml" ]]; then
-            info "Rime 部署完成"
-            return 0
-        fi
+        for s in "${probes[@]}"; do
+            if [[ -f "$RIME_DIR/build/$s.schema.yaml" ]]; then
+                info "Rime 部署完成 ($s)"
+                return 0
+            fi
+        done
         sleep 1
         ((count++))
     done
@@ -399,7 +432,7 @@ show_status() {
         echo -e "  ${RED}✗${NC} scj6.custom.yaml 未設定"
     fi
 
-    if check_default_custom; then
+    if check_default_custom "${SCHEMAS[@]}"; then
         echo -e "  ${GREEN}✓${NC} default.custom.yaml 已設定"
     else
         echo -e "  ${RED}✗${NC} default.custom.yaml 未設定"
@@ -451,18 +484,31 @@ install() {
         setup_fcitx5_config
     fi
 
-    if ! check_rime_scj; then
-        setup_rime_scj
-        need_redeploy=true
+    if [[ ${#SCHEMAS[@]} -eq 0 ]]; then
+        SCHEMAS=(scj6)
     fi
 
-    if ! check_scj6_custom; then
+    local s
+    local installed_schemas=()
+    for s in "${SCHEMAS[@]}"; do
+        if install_schema "$s"; then
+            installed_schemas+=("$s")
+            need_redeploy=true
+        else
+            warn "$s 安裝失敗，唔加入方案列表"
+        fi
+    done
+    SCHEMAS=("${installed_schemas[@]}")
+    [[ ${#SCHEMAS[@]} -eq 0 ]] && SCHEMAS=(scj6)
+
+    # scj6 獨特: 啟動時預設英文模式
+    if [[ " ${SCHEMAS[*]} " == *" scj6 "* ]] && ! check_scj6_custom; then
         setup_scj6_custom
         need_redeploy=true
     fi
 
-    if ! check_default_custom; then
-        setup_default_custom
+    if ! check_default_custom "${SCHEMAS[@]}"; then
+        setup_default_custom "${SCHEMAS[@]}"
         need_redeploy=true
     fi
 
@@ -486,16 +532,13 @@ install() {
 
     info ""
     info "設定完成！"
+    info "已啟用方案: ${SCHEMAS[*]}"
     info "輸入法："
     info "  - profile 已移除 keyboard-us（english 唔再佔一個輸入法位）"
-    info "  - 英文照樣打：rime 內建 ascii_mode，右 Shift 即時切換"
+    info "  - 英文照樣打：rime 內建 ascii_mode"
     info "快捷鍵："
     info "  - F4: 切換輸入法方案"
-    info "  - 右 Shift: 切換中英文"
-    info "  - 左 Shift: 不會觸發中英文切換"
-    info "  - 快速倉頡 (scj6): 已設定為預設，啟動時為英文模式"
-    info "  - 倉頡五代 (cangjie5): 已加入方案列表"
-    info "  - 朙月拼音 (luna_pinyin): 已加入方案列表"
+    info "  - ${SHIFT_SIDE} Shift: 切換中英文（另一邊 Shift 不觸發）"
     info ""
     info "想用圖形介面改：fcitx5-configtool（或 $SCRIPT_NAME -c）"
 
@@ -538,11 +581,17 @@ usage() {
     echo "  -s, --status      顯示目前狀態"
     echo "  -c, --config      開啟 fcitx5 圖形設定工具"
     echo "  -h, --help        顯示此說明"
+    echo "  --schemas <list>  指定 RIME 方案 (逗號/空格分隔)"
+    echo "  --shift <side>    中英切換 Shift (left|right, 預設 right)"
+    echo ""
+    echo "可用方案: scj6, cangjie5, quick5, bopomofo, luna_pinyin, jyutping, boshiamy"
     echo ""
     echo "Examples:"
-    echo "  $SCRIPT_NAME              # 設定輸入法"
-    echo "  $SCRIPT_NAME -s           # 顯示狀態"
-    echo "  $SCRIPT_NAME -c           # 開啟 fcitx5-configtool"
+    echo "  $SCRIPT_NAME                          # 預設 scj6, 右 Shift"
+    echo "  $SCRIPT_NAME --schemas scj6,quick5   # 多方案"
+    echo "  $SCRIPT_NAME --shift left             # 左 Shift 切中英"
+    echo "  $SCRIPT_NAME -s                       # 顯示狀態"
+    echo "  $SCRIPT_NAME -c                       # 開啟 fcitx5-configtool"
 }
 
 # 開啟 fcitx5 圖形設定工具。
@@ -561,26 +610,43 @@ open_config_tool() {
 }
 
 # 主程式
+# 參數可組合 (例: --schemas scj6,quick5 --shift left),逐個解析後一次過 install
 main() {
-    case "${1:-}" in
-        -u|--uninstall)
-            uninstall
-            ;;
-        -s|--status)
-            show_status
-            ;;
-        -c|--config)
-            open_config_tool
-            ;;
-        -h|--help)
-            usage
-            ;;
-        -i|--install|"")
-            install
-            ;;
-        *)
-            error "未知選項: $1"
-            ;;
+    local action=""
+    if [[ $# -eq 0 ]]; then
+        action="install"
+    fi
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -u|--uninstall) action="uninstall"; shift ;;
+            -s|--status) action="show_status"; shift ;;
+            -c|--config) action="config"; shift ;;
+            -h|--help) usage; return 0 ;;
+            --schemas)
+                if [[ -z "${2:-}" ]]; then
+                    error "--schemas 需要參數 (scj6, cangjie5, quick5, bopomofo, luna_pinyin, jyutping, boshiamy)"
+                fi
+                parse_schemas_arg "$2"
+                shift 2
+                ;;
+            --shift)
+                if [[ -z "${2:-}" ]]; then
+                    error "--shift 需要參數 (left, right)"
+                fi
+                parse_shift_arg "$2"
+                shift 2
+                ;;
+            -i|--install) action="install"; shift ;;
+            *)
+                error "未知選項: $1"
+                ;;
+        esac
+    done
+    case "$action" in
+        uninstall) uninstall ;;
+        show_status) show_status ;;
+        config) open_config_tool ;;
+        install|"") install ;;
     esac
 }
 

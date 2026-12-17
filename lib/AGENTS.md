@@ -7,6 +7,7 @@ Shared helpers sourced by every script in the repo root. Eliminates code duplica
 ## Ownership
 
 - `common.sh` — logging (`info`/`warn`/`error`/`detail`/`header`), package management (`check_package`/`install_package`), `confirm()`, state snapshots (`snapshot_original`/`restore_original`/`cleanup_state_dir`, all `<state_dir> <file> <name>` except cleanup which takes `<state_dir>`), `strip_block()` (marker-block removal for v4 Lua configs)
+- `discovery.sh` — script discovery metadata (`get_script_category`/`get_script_description`) and device filtering (`get_script_device`/`current_device`/`script_applies_here`); shared by `setup-all.sh` and `install-wizard.sh`. Requires caller's `$SCRIPT_DIR`; discovery scans `setup-*.sh`/`fix-*.sh` with Category + Description and skips `# Hidden: yes`
 
 ## Local Contracts
 

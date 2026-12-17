@@ -10,6 +10,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Load shared library
 source "$SCRIPT_DIR/lib/common.sh"
+# Device helpers (current_device / get_script_device / script_applies_here)
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib/discovery.sh"
 
 # ========================================
 # Script Registry
@@ -238,6 +241,10 @@ install_all() {
     local failed=()
 
     for script in "${ALL_SCRIPTS[@]}"; do
+        if ! script_applies_here "$script"; then
+            info "略過 $script (Device 唔適用本機: $(current_device))"
+            continue
+        fi
         $first || echo ""
         first=false
         if ! run_script "$script" "-i"; then
