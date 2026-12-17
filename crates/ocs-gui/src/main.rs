@@ -1,0 +1,441 @@
+//! The graphical front-end.
+//!
+//! One window: the modules on the left, the selected module's options and
+//! status in the middle, and the output of the last run at the bottom. The
+//! setup steps run on a worker thread, so the window never freezes while a
+//! package downloads or Rime rebuilds.
+
+mod fonts;
+mod theme;
+
+use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant, SystemTime};
+
+use eframe::egui;
+
+use ocs_core::fonts as core_fonts;
+use ocs_core::input as core_input;
+use ocs_core::log;
+use ocs_core::modules;
+use ocs_core::pkg::Privilege;
+use ocs_core::runner::{self, Action};
+use ocs_core::status::{self, State, StatusItem};
+
+/// Marker the worker thread sends when it is done.
+const DONE: &str = "__ocs_done__";
+
+/// The font choices offered in the window.
+const FONT_CHOICES: [(&str, &str); 3] = [
+    ("MiSans VF", "MiSans VF"),
+    ("OPPO Sans 4.0", "OPPO Sans 4.0"),
+    ("跟系統預設", ""),
+];
+
+struct OcsApp {
+    selected: usize,
+    font_choice: usize,
+    font_size: u32,
+    fonts_only: bool,
+    force: bool,
+    input_options: core_input::Options,
+    statuses: HashMap<&'static str, Vec<StatusItem>>,
+    log_lines: Vec<String>,
+    tx: Sender<String>,
+    rx: Receiver<String>,
+    busy: bool,
+    theme: theme::Theme,
+    theme_mtime: Option<SystemTime>,
+    last_theme_poll: Instant,
+}
+
+impl OcsApp {
+    fn new() -> Self {
+        let (tx, rx) = channel();
+        log::set_sink(tx.clone());
+
+        let mut app = OcsApp {
+            selected: 0,
+            font_choice: 0,
+            font_size: 10,
+            fonts_only: false,
+            force: false,
+            input_options: core_input::Options::default(),
+            statuses: HashMap::new(),
+            log_lines: Vec::new(),
+            tx,
+            rx,
+            busy: false,
+            theme: theme::load(),
+            theme_mtime: theme::theme_mtime(),
+            last_theme_poll: Instant::now(),
+        };
+        app.refresh_status();
+        app
+    }
+
+    /// The font options the window describes.
+    fn build_font_options(&self) -> core_fonts::Options {
+        let mut options = core_fonts::Options {
+            font_size: self.font_size.to_string(),
+            env_font_name: None,
+            env_font_size: None,
+            ..Default::default()
+        };
+
+        if self.fonts_only {
+            options.fonts = vec!["misans".to_string(), "opposans".to_string()];
+            options.fonts_specified = true;
+            options.gui_font = "none".to_string();
+            options.font_name = String::new();
+        } else {
+            options.font_name = FONT_CHOICES[self.font_choice].1.to_string();
+            options.gui_font = match self.font_choice {
+                0 => "misans".to_string(),
+                1 => "opposans".to_string(),
+                _ => "none".to_string(),
+            };
+        }
+        options
+    }
+
+    /// Recompute the status of every module.
+    fn refresh_status(&mut self) {
+        let font_options = self.build_font_options();
+        let input_options = self.input_options.clone();
+        for module in modules::MODULES {
+            let report = status::module_status(module, &font_options, &input_options);
+            self.statuses.insert(module.id, report.items);
+        }
+    }
+
+    /// Pick up the messages the worker thread produced.
+    fn drain_log(&mut self) {
+        let mut finished = false;
+        while let Ok(line) = self.rx.try_recv() {
+            if line == DONE {
+                finished = true;
+                continue;
+            }
+            self.log_lines.push(line);
+        }
+        if self.log_lines.len() > 2000 {
+            self.log_lines.drain(0..1000);
+        }
+        if finished {
+            self.busy = false;
+            self.refresh_status();
+        }
+    }
+
+    /// Notice a theme switch without reading the disk every frame.
+    fn poll_theme(&mut self, ctx: &egui::Context) {
+        if self.last_theme_poll.elapsed() < Duration::from_secs(2) {
+            return;
+        }
+        self.last_theme_poll = Instant::now();
+
+        let mtime = theme::theme_mtime();
+        if mtime != self.theme_mtime {
+            self.theme_mtime = mtime;
+            self.theme = theme::load();
+            ctx.request_repaint();
+        }
+    }
+
+    /// Run an action on a worker thread.
+    fn start(&mut self, action: Action, module_id: &'static str, all: bool) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.log_lines.clear();
+
+        let tx = self.tx.clone();
+        let font_options = self.build_font_options();
+        let input_options = self.input_options.clone();
+        let force = self.force;
+
+        std::thread::spawn(move || {
+            let mut font_options = font_options;
+            if all {
+                runner::install_all(&mut font_options, &input_options, Privilege::Desktop);
+            } else if let Err(message) = runner::run(
+                module_id,
+                action,
+                &mut font_options,
+                &input_options,
+                force,
+                Privilege::Desktop,
+            ) {
+                log::error(&message.to_string());
+            }
+            let _ = tx.send(DONE.to_string());
+        });
+    }
+
+    fn status_of(&self, id: &str) -> Vec<StatusItem> {
+        self.statuses.get(id).cloned().unwrap_or_default()
+    }
+}
+
+impl eframe::App for OcsApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.drain_log();
+        self.poll_theme(&ctx);
+        // egui only repaints when something changes, so the palette is put in
+        // place on every frame rather than only when it changes.
+        theme::apply(&self.theme, &ctx);
+
+        let module = modules::MODULES[self.selected];
+
+        // Header.
+        egui::Panel::top("header").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading("Omarchy 自訂設定");
+                ui.separator();
+                let device = match ocs_core::discovery::current_device() {
+                    modules::Device::Laptop => "laptop",
+                    modules::Device::Desktop => "desktop",
+                    modules::Device::Both => "both",
+                };
+                ui.label(format!("{} 個模組 · {device}", modules::MODULES.len()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.busy {
+                        ui.label("執行中…");
+                    } else if ui.button("安裝所有設定").clicked() {
+                        self.start(Action::Install, module.id, true);
+                    }
+                });
+            });
+        });
+
+        // The module list, with a state dot per module.
+        let rows: Vec<(usize, &str, String, egui::Color32)> = modules::MODULES
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let items = self.status_of(spec.id);
+                let (mark, color) = if items.iter().any(|item| item.state == State::Fail) {
+                    ("✗", self.theme.red)
+                } else if items.iter().any(|item| item.state == State::Warn) {
+                    ("!", self.theme.yellow)
+                } else if items.is_empty() {
+                    ("·", self.theme.muted)
+                } else {
+                    ("✓", self.theme.green)
+                };
+                (index, spec.title, mark.to_string(), color)
+            })
+            .collect();
+
+        egui::Panel::left("modules")
+            .exact_size(220.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for category in modules::categories_in_order() {
+                        let group: Vec<usize> = modules::MODULES
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, spec)| spec.category == category)
+                            .map(|(index, _)| index)
+                            .collect();
+                        if group.is_empty() {
+                            continue;
+                        }
+                        ui.label(
+                            egui::RichText::new(category)
+                                .strong()
+                                .color(self.theme.dark_foreground),
+                        );
+                        for index in group {
+                            let (_, title, mark, color) = &rows[index];
+                            let text = egui::WidgetText::concat(
+                                ui,
+                                [
+                                    egui::RichText::new(format!("{mark} "))
+                                        .color(*color)
+                                        .strong(),
+                                    egui::RichText::new(*title),
+                                ],
+                            );
+                            if ui.selectable_label(self.selected == index, text).clicked() {
+                                self.selected = index;
+                                self.refresh_status();
+                            }
+                        }
+                        ui.add_space(8.0);
+                    }
+                });
+            });
+
+        // The output of the last run.
+        egui::Panel::bottom("log")
+            .resizable(true)
+            .default_size(180.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("執行紀錄");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("清除").clicked() {
+                            self.log_lines.clear();
+                        }
+                    });
+                });
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in &self.log_lines {
+                            ui.monospace(line.as_str());
+                        }
+                    });
+            });
+
+        // The selected module.
+        let mut pending: Option<Action> = None;
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.heading(module.title);
+            ui.label(module.description);
+            ui.separator();
+
+            match module.id {
+                "fonts" => {
+                    ui.label("預設中文 GUI 字體");
+                    egui::ComboBox::from_id_salt("font_family")
+                        .selected_text(FONT_CHOICES[self.font_choice].1)
+                        .show_ui(ui, |ui| {
+                            for (index, (_, label)) in FONT_CHOICES.iter().enumerate() {
+                                ui.selectable_value(&mut self.font_choice, index, *label);
+                            }
+                        });
+
+                    ui.horizontal(|ui| {
+                        ui.label("字體大小");
+                        ui.add_sized(
+                            [240.0, 18.0],
+                            egui::Slider::new(&mut self.font_size, 6..=20).suffix(" pt"),
+                        );
+                    });
+
+                    ui.checkbox(&mut self.fonts_only, "只安裝字體，不改 GUI 字體設定");
+                }
+                "input" => {
+                    ui.label("RIME 方案");
+                    egui::Grid::new("schemas").num_columns(2).show(ui, |ui| {
+                        for (id, _) in core_input::SCHEMA_REPOS {
+                            let mut selected =
+                                self.input_options.schemas.iter().any(|value| value == id);
+                            if ui.checkbox(&mut selected, id).changed() {
+                                if selected {
+                                    if !self.input_options.schemas.iter().any(|value| value == id) {
+                                        self.input_options.schemas.push(id.to_string());
+                                    }
+                                } else {
+                                    self.input_options.schemas.retain(|value| value != id);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label("中英切換");
+                        ui.selectable_value(
+                            &mut self.input_options.shift_side,
+                            "left".to_string(),
+                            "左 Shift",
+                        );
+                        ui.selectable_value(
+                            &mut self.input_options.shift_side,
+                            "right".to_string(),
+                            "右 Shift",
+                        );
+                    });
+                }
+                "macos-input" | "keybindings" => {
+                    ui.checkbox(&mut self.force, "強制重寫區塊（忽略已安裝檢查）");
+                }
+                _ => {}
+            }
+
+            ui.separator();
+            ui.label("目前狀態");
+            let items = self.status_of(module.id);
+            for item in &items {
+                let (mark, color) = match item.state {
+                    State::Ok => ("✓", self.theme.green),
+                    State::Warn => ("!", self.theme.yellow),
+                    State::Fail => ("✗", self.theme.red),
+                    State::Info => ("·", self.theme.muted),
+                };
+                ui.horizontal(|ui| {
+                    ui.colored_label(color, mark);
+                    ui.label(&item.label);
+                });
+                if let Some(detail) = &item.detail {
+                    ui.weak(detail.as_str());
+                }
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                let enabled = !self.busy;
+                if ui
+                    .add_enabled(enabled, egui::Button::new("安裝 / 套用"))
+                    .clicked()
+                {
+                    pending = Some(Action::Install);
+                }
+                if ui.add_enabled(enabled, egui::Button::new("還原")).clicked() {
+                    pending = Some(Action::Uninstall);
+                }
+                if ui
+                    .add_enabled(enabled, egui::Button::new("重新整理狀態"))
+                    .clicked()
+                {
+                    self.refresh_status();
+                }
+            });
+        });
+
+        if let Some(action) = pending {
+            self.start(action, module.id, false);
+        }
+    }
+}
+
+fn app_creator() -> eframe::AppCreator<'static> {
+    Box::new(|cc| {
+        fonts::install(&cc.egui_ctx);
+        Ok(Box::new(OcsApp::new()) as Box<dyn eframe::App>)
+    })
+}
+
+fn main() -> eframe::Result<()> {
+    log::set_color(false);
+
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1040.0, 720.0])
+            .with_min_inner_size([840.0, 560.0])
+            .with_title("Omarchy 自訂設定")
+            .with_app_id(ocs_core::window_float::APP_ID),
+        ..Default::default()
+    };
+
+    // Vulkan first, because it is what the desktop uses; OpenGL as the
+    // fallback for a machine without a Vulkan driver.
+    let mut wgpu_options = options.clone();
+    wgpu_options.renderer = eframe::Renderer::Wgpu;
+    match eframe::run_native("Omarchy 自訂設定", wgpu_options, app_creator()) {
+        Ok(()) => Ok(()),
+        Err(wgpu_error) => {
+            eprintln!("Vulkan 初始化失敗，改用 OpenGL：{wgpu_error}");
+            let mut glow_options = options;
+            glow_options.renderer = eframe::Renderer::Glow;
+            eframe::run_native("Omarchy 自訂設定", glow_options, app_creator())
+        }
+    }
+}

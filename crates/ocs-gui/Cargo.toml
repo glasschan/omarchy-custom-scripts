@@ -1,0 +1,16 @@
+[package]
+name = "ocs-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Graphical front-end for the omarchy custom setup toolkit"
+
+[[bin]]
+name = "ocs-gui"
+path = "src/main.rs"
+
+[dependencies]
+ocs-core = { path = "../ocs-core" }
+eframe = { version = "0.38", features = ["glow"] }
+egui = "0.38"

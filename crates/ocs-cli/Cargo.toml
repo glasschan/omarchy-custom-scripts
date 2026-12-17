@@ -1,0 +1,15 @@
+[package]
+name = "ocs-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command line front-end for the omarchy custom setup toolkit"
+
+[[bin]]
+name = "ocs"
+path = "src/main.rs"
+
+[dependencies]
+ocs-core = { path = "../ocs-core" }
+clap = { version = "4", features = ["derive"] }

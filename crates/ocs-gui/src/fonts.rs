@@ -1,0 +1,165 @@
+//! Fonts for the window.
+//!
+//! The interface is in Chinese, and egui's built-in fonts have no CJK
+//! glyphs, so real fonts are loaded at run time.
+//!
+//! The order follows the desktop: the font Omarchy is using right now comes
+//! first, so the window looks like the rest of the system, and the bundled
+//! Chinese face follows it for the glyphs the first one does not have. On a
+//! machine set to JetBrains Mono that means Latin text in JetBrains Mono and
+//! Chinese in OPPO Sans.
+
+use std::path::{Path, PathBuf};
+
+use ocs_core::cmd;
+use ocs_core::paths;
+
+/// The family name egui knows the loaded faces by.
+const FAMILY: &str = "ocs_ui";
+
+/// The bundled faces, most preferred first.
+const BUNDLED: [&str; 2] = ["OPPO Sans 4.0.ttf", "MiSansVF.ttf"];
+
+/// System font files to fall back on.
+const SYSTEM_HINTS: [&str; 4] = ["notosanscjk", "notoserifcjk", "misans", "opposans"];
+
+/// The font the desktop is using right now.
+fn desktop_font() -> Option<PathBuf> {
+    // Omarchy knows the font it set everywhere.
+    if let Some(family) = cmd::capture("omarchy", &["font", "current"]) {
+        let family = family.trim();
+        if !family.is_empty() {
+            if let Some(path) = resolve_font_file(family) {
+                return Some(path);
+            }
+        }
+    }
+
+    // Otherwise the GTK interface font, which is the desktop's GUI face.
+    if let Some(current) = cmd::capture(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "font-name"],
+    ) {
+        let value = current.trim().trim_matches('"').trim_matches('\'');
+        // "OPPO Sans 4.0 9" -> "OPPO Sans 4.0"
+        let family = match value.rsplit_once(' ') {
+            Some((name, size)) if size.chars().all(|c| c.is_ascii_digit()) && !size.is_empty() => {
+                name
+            }
+            _ => value,
+        };
+        if !family.is_empty() {
+            return resolve_font_file(family);
+        }
+    }
+
+    None
+}
+
+/// Ask fontconfig which file provides a family.
+fn resolve_font_file(family: &str) -> Option<PathBuf> {
+    let output = cmd::capture("fc-match", &["--format=%{file}", family])?;
+    let file = output.lines().next()?.trim();
+    if file.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(file);
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// Every font file worth loading, in priority order.
+fn candidates() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+
+    // The face the desktop is using.
+    if let Some(path) = desktop_font() {
+        paths.push(path);
+    }
+
+    // The bundled Chinese faces.
+    let bundled = paths::bundled_fonts_dir();
+    for name in BUNDLED {
+        paths.push(bundled.join(name));
+    }
+
+    // Any CJK font the system has.
+    for root in ["/usr/share/fonts", "/usr/local/share/fonts"] {
+        collect(Path::new(root), &mut paths, 4);
+    }
+
+    paths
+}
+
+/// Collect font files under a directory, up to a depth.
+fn collect(root: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+    if depth == 0 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect(&path, out, depth - 1);
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            let lower = name.to_lowercase();
+            if (lower.ends_with(".ttf") || lower.ends_with(".otf"))
+                && SYSTEM_HINTS.iter().any(|hint| lower.contains(hint))
+            {
+                out.push(path);
+            }
+        }
+    }
+}
+
+/// Load the fonts into the context.
+pub fn install(ctx: &egui::Context) {
+    let mut definitions = egui::FontDefinitions::default();
+
+    let mut faces: Vec<(String, Vec<u8>)> = Vec::new();
+    for path in candidates() {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        // The same file can be reached twice; the first copy wins.
+        if faces.iter().any(|(existing, _)| existing == name) {
+            continue;
+        }
+        faces.push((name.to_string(), bytes));
+        if faces.len() >= 6 {
+            break;
+        }
+    }
+
+    if faces.is_empty() {
+        return;
+    }
+
+    // The faces are in priority order; egui picks the first one that has the
+    // glyph, so the desktop font leads and the Chinese face follows it.
+    for (index, (_, bytes)) in faces.iter().enumerate() {
+        let key = format!("{FAMILY}_{index}");
+        let data = egui::FontData::from_owned(bytes.clone());
+        definitions.font_data.insert(key.clone(), data.into());
+        definitions
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .push(key.clone());
+        definitions
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .push(key);
+    }
+
+    ctx.set_fonts(definitions);
+}
