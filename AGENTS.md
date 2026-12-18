@@ -84,6 +84,10 @@ MiSans and OPPO Sans files), `test-e2e.sh` (the end to end harness),
 
 ## Work Guidance
 
+- Working on the window: read `docs/ui-guidelines.md` before changing
+  `crates/ocs-gui`. It records the layout, derived theme colours, button
+  hierarchy, status encoding, option/status consistency, copy and
+  verification rules for the window.
 - Adding a module: write `crates/ocs-core/src/<name>.rs` with the install,
   uninstall and status functions; register it in `modules.rs` (metadata and
   category), `runner.rs` (the dispatch), `status.rs` (the status lines),
