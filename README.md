@@ -10,7 +10,7 @@ Omarchy（Arch + Hyprland）桌面嘅設定工具：字體、輸入法、鍵盤�
 
 ## 下載
 
-最新版本 [v0.1.0](https://github.com/glasschan/omarchy-custom-scripts/releases/tag/v0.1.0)，
+最新版本 [v0.1.1](https://github.com/glasschan/omarchy-custom-scripts/releases/tag/v0.1.1)，
 兩個架構各一個 AppImage：
 
 | 檔案 | 架構 |
