@@ -2,7 +2,11 @@
 
 ## Purpose
 
-Shared helpers sourced by every script in the repo root. Eliminates code duplication across the setup/fix scripts.
+Shared helpers sourced by every script in the archive. Eliminates code duplication across the setup/fix scripts.
+
+Retired: the Rust toolkit replaced these scripts, and nothing runs them any
+more. They stay as the reference for the file formats and the snapshot
+semantics; see ../AGENTS.md.
 
 ## Ownership
 

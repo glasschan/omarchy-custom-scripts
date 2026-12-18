@@ -1,0 +1,9 @@
+[package]
+name = "ocs-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Setup logic shared by the omarchy-custom-scripts CLI and GUI"
+
+[dependencies]
