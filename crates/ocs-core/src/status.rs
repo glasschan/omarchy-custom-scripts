@@ -109,7 +109,7 @@ pub fn fonts_status(options: &fonts::Options) -> Vec<StatusItem> {
         items.push(StatusItem::ok(format!("GTK 字體已設定為 {expected}")));
     } else {
         items.push(StatusItem::warn(format!(
-            "GTK 字體未設定為 {expected}，重跑 -i 套用"
+            "GTK 字體未設定為 {expected}，套用後生效"
         )));
     }
 
@@ -127,7 +127,7 @@ pub fn fonts_status(options: &fonts::Options) -> Vec<StatusItem> {
         )));
     } else {
         items.push(StatusItem::warn(format!(
-            "fonts.conf 未設定，或者 {} 已經改咗，重跑 -i 套用",
+            "fonts.conf 未設定，或者 {} 已經改咗，套用後生效",
             options.font_name
         )));
     }
